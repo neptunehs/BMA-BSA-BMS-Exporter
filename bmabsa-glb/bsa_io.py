@@ -1,0 +1,162 @@
+"""
+BSA (King's Bounty Skeletal Animation) reader/writer (format v2).
+
+Header (20 bytes):
+    0x00: u32 version_packed = (version_hi << 16) | version_lo
+           v2.0 = 0x00020000 (no trail — default for our pipeline)
+           v2.2 = 0x00020002 (with trail data)
+    0x04: u32 label_AnimationHeader = hash("AnimationHeader") = 0x00146521
+    0x08: u32 frame_count
+    0x0C: u32 bone_count
+    0x10: u32 reserved (UNUSED - read but never referenced by engine)
+
+Per frame (stride = bc * 28 + 4):
+    [0]:    u32 label_AnimationFrame (= hash("AnimationFrame") = 0x00083521)
+    [4]:    bc bone slots, each 28B = quat(16B) + pos(12B)
+            Read order: for each bone, read 7 floats (quaternion + position).
+
+Trail at end of file (v2.2 only, 76 bytes):
+    [0]:    u32 trail_count (= 3 for all v2.2 files)
+    [4-75]: trail[0..2] = 3 directional ref entries, each 24B = pos(12B) + dir(12B)
+
+Our pipeline defaults to v2.0 (no trail).  v2.2 trail data is animation-
+dependent weapon-trail data that we cannot generate from Mixamo FBX.
+Both versions coexist in KB:CW and the engine handles both.
+"""
+import struct, json, math
+
+BONE_STRIDE = 28  # 7 floats per bone slot
+
+def label_hash(s: str) -> int:
+    h = 0
+    for i, ch in enumerate(s):
+        ch_lower = ord(ch.lower())
+        rot = i & 0x1f
+        h ^= (ch_lower << rot | ch_lower >> (32 - rot)) & 0xFFFFFFFF
+    return h
+
+LABEL_ANIMATION_HEADER = label_hash("AnimationHeader")  # 0x00146521
+LABEL_ANIMATION_FRAME  = label_hash("AnimationFrame")   # 0x00083521
+
+
+def _read_bones(data, foff, bc):
+    """Read bc bone slots starting at foff+4 (right after AnimationFrame label).
+    Each slot: quat(16B) + pos(12B) = 28B.
+    """
+    bones = []
+    for b_idx in range(bc):
+        boff = foff + 4 + b_idx * 28
+        pos = struct.unpack_from("<fff", data, boff + 16)
+        quat = struct.unpack_from("<ffff", data, boff)
+        bones.append((pos, quat))
+    return bones
+
+
+def read_bsa(path):
+    """Read BSA file, return (header_dict, frames)."""
+    with open(path, "rb") as f:
+        data = f.read()
+
+    ver_packed = struct.unpack_from("<I", data, 0)[0]
+    anim_header_label = struct.unpack_from("<I", data, 4)[0]
+    fc = struct.unpack_from("<I", data, 8)[0]
+    bc = struct.unpack_from("<I", data, 12)[0]
+    reserved = struct.unpack_from("<I", data, 16)[0]
+    stride = bc * 28 + 4
+
+    hdr = {
+        "version_packed": ver_packed,
+        "version_lo": ver_packed & 0xFFFF,
+        "version_hi": ver_packed >> 16,
+        "label_anim_header": anim_header_label,
+        "frame_count": fc, "bone_count": bc,
+        "reserved": reserved, "stride": stride,
+    }
+
+    frames = []
+    for f_idx in range(fc):
+        foff = 20 + f_idx * stride
+        frames.append(_read_bones(data, foff, bc))
+
+    return hdr, frames
+
+
+def _write_bones(buf, foff, frames, f_idx, bc):
+    """Write bc bone slots starting at foff+4."""
+    fr = frames[f_idx]
+    for b_idx in range(bc):
+        pos, quat = fr[b_idx]
+        boff = foff + 4 + b_idx * 28
+        struct.pack_into("<ffff", buf, boff, *quat)
+        struct.pack_into("<fff", buf, boff + 16, *pos)
+
+
+def write_bsa(path, header, frames, sentry_data=None):
+    """Write BSA file with uniform layout (all bc bones as 28B slots at +4).
+
+    Default version is **v2.0** (no trail).  Pass ``version_lo=2`` in the
+    *header* dict to write v2.2 with trail data.  ``sentry_data``, if given,
+    provides the 72 trail bytes (3 × 24B pos+dir entries).
+    """
+    fc = len(frames)
+    bc = header.get("bone_count", len(frames[0]) if frames else 0)
+    stride = bc * 28 + 4
+    ver_lo = header.get("version_lo", 0)  # default: v2.0 (no trail)
+    ver_hi = header.get("version_hi", 2)
+    ver_packed = (ver_hi << 16) | ver_lo
+
+    # Trail section: only present in v2.2+
+    # v2.0 = 0x00020000, v2.2 = 0x00020002
+    has_trail = ver_packed >= 0x00020002
+    trail_size = 4 + 3 * 24 if has_trail else 0  # count(4) + 3×24B entries
+
+    buf = bytearray(20 + fc * stride + trail_size)
+
+    struct.pack_into("<I", buf, 0, ver_packed)
+    struct.pack_into("<I", buf, 4, header.get("label_anim_header", LABEL_ANIMATION_HEADER))
+    struct.pack_into("<I", buf, 8, fc)
+    struct.pack_into("<I", buf, 12, bc)
+    struct.pack_into("<I", buf, 16, header.get("reserved", 0))
+
+    for f_idx in range(fc):
+        foff = 20 + f_idx * stride
+        struct.pack_into("<I", buf, foff, LABEL_ANIMATION_FRAME)
+        _write_bones(buf, foff, frames, f_idx, bc)
+
+    if has_trail:
+        sentry_off = 20 + fc * stride
+        struct.pack_into("<I", buf, sentry_off, 0x00000003)
+        if sentry_data is not None and len(sentry_data) >= 72:
+            buf[sentry_off+4:sentry_off+76] = sentry_data[:72]
+
+    with open(path, "wb") as f:
+        f.write(buf)
+    return len(buf)
+
+
+def bsa_info(path):
+    hdr, frames = read_bsa(path)
+    fc, bc = hdr["frame_count"], hdr["bone_count"]
+    stride = bc * 28 + 4
+    vp = (hdr['version_hi'] << 16) | hdr['version_lo']
+    trail_size = 76 if vp >= 0x00020002 else 0
+    total = 20 + fc * stride + trail_size
+    print(f"BSA: {path}")
+    vp = (hdr['version_hi'] << 16) | hdr['version_lo']
+    print(f"  Version: {hdr['version_lo']}.{hdr['version_hi']} (packed=0x{vp:08X})")
+    print(f"  Bones: {bc}, Frames: {fc}")
+    print(f"  Stride: {stride} bytes (bc*28+4)")
+    print(f"  Total size: {total} bytes")
+    print(f"  Label: {hdr.get('label_anim_header',0):08X}, Reserved: {hdr.get('reserved',0):08X}")
+    if frames:
+        pos, quat = frames[0][0]
+        print(f"  Frame 0, Slot 0: pos({pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}) quat({quat[0]:.4f}, {quat[1]:.4f}, {quat[2]:.4f}, {quat[3]:.4f})")
+        pos, quat = frames[-1][0]
+        print(f"  Frame {fc-1}, Slot 0: pos({pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}) quat({quat[0]:.4f}, {quat[1]:.4f}, {quat[2]:.4f}, {quat[3]:.4f})")
+    return hdr, frames
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) > 1:
+        bsa_info(sys.argv[1])
