@@ -30,6 +30,13 @@ Options:
                            by bma_to_glb --game-material-json) instead of the
                            GLB material extras.  Survives a Blender round-trip
                            (Blender drops GLB extras on import/export).
+    --reorder-to BMA       Original .bma whose bone order the output BMA
+                           must match.  After writing, compare normalized
+                           bone-name sequences; on mismatch reorder the
+                           output skeleton + group bone_remap in place
+                           (bma_reorder_bones) so the output pairs with the
+                           ORIGINAL BSA (the runtime pairs bind and world
+                           matrices by bone index).
 
 Conventions mirrored from the FBX path (forward GLB production conventions):
   - Vertex/normal Ry180 + game_scale: ``(-x/gs, y/gs, -z/gs)``
@@ -97,6 +104,11 @@ from fbx_to_bma import (
     verify_data_consistency,
     export_embedded_textures,
 )
+
+# Bone-order restore: reorder the written BMA to an original BMA's bone
+# order when --reorder-to is given (Blender re-exports joints in a
+# different order; the runtime pairs bind and world matrices by index).
+from bma_reorder_bones import bone_order_matches, reorder_bma
 
 
 # ── Bone name mapping (mesh2motion-style) ───────────────────────────
@@ -630,6 +642,16 @@ def main() -> None:
     parser.add_argument("--env-bottom", type=int, default=89,
                         help="Generated env cubemap bottom brightness 0-255 "
                              "(default: 89 ~0.35)")
+    parser.add_argument("--reorder-to", default=None, metavar="BMA",
+                        help="Original .bma whose bone order the output BMA "
+                             "must match.  After writing, compare the "
+                             "normalized bone-name sequences (bma_reorder_"
+                             "bones.bone_order_matches); when they differ "
+                             "reorder the output's skeleton + group "
+                             "bone_remap in place so it pairs with the "
+                             "ORIGINAL BSA (the runtime pairs bind and "
+                             "world matrices by bone index).  No-op (skip) "
+                             "when the sequences already match.")
     parser.add_argument("--game-material-json", default=None, metavar="PATH",
                         help="Read the material params (gameMaterial dict: "
                              "cLuminosity/cDiffuse/cSpecular/cEnv/"
@@ -827,6 +849,25 @@ def main() -> None:
         import traceback
         traceback.print_exc()
         sys.exit(1)
+
+    # ── Reorder bone order to an original BMA reference (optional) ──
+    # Blender re-exports joints in a different order than the original
+    # BMA; the runtime pairs bind and world matrices by bone index, so a
+    # read-back BMA with a different bone order distorts animation when
+    # paired with the ORIGINAL BSA.  Compare normalized bone-name
+    # sequences; reorder in place (via bma_reorder_bones) on mismatch.
+    if args.reorder_to:
+        if not os.path.isfile(args.reorder_to):
+            print(f"[error] --reorder-to reference BMA not found: "
+                  f"{args.reorder_to}", file=sys.stderr)
+            sys.exit(1)
+        if bone_order_matches(args.output, args.reorder_to):
+            print("[info] Bone order already matches original, skip reorder")
+        else:
+            print("[info] Bone order differs from original, "
+                  "reordering skeleton in place ...")
+            reorder_bma(args.output, args.reorder_to, args.output)
+            print("[ok] Reordered bone order to original")
 
 
 if __name__ == "__main__":

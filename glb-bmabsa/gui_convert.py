@@ -8,6 +8,11 @@ mesh（默认 0.75）传给 glb_to_bma，anim（默认 75）传给 glb_to_bsa。
 animations 数组，空则跳过 BSA 步（glb_to_bsa 对无动画 GLB 会硬报 duration=0）。
 勾选"生成碰撞网格（.cms）"（默认不勾选）：用生成的 BMA 同目录输出
 collision_<name>.cms（glb_to_cms.py，--game-scale 与 mesh 一致）。
+勾选"恢复原版骨序（reorder）"（默认不勾选）+ 选择原版 BMA 基准文件：
+glb_to_bma 追加 --reorder-to <基准>（写 BMA 后按原版骨序重排骨架 + group
+bone_remap，使读回 BMA 可配原版 BSA；Blender 导出会重排 joints，不恢复则
+骨序 ≠ 原版 → 按索引组合 bind×world 会动画扭曲）。BSA 步自动用重排后 BMA
+作 skeleton。
 勾选"导入材质参数（extras.gameMaterial）"（默认开）：材质亮度/颜色参数从
 GLB 的 material extras 恢复，tex-env 手输字段置灰（环境贴图用 extras env）。
 参数来源可二选一：extras（从 GLB material extras 读，默认）或单独 JSON 文件
@@ -59,6 +64,8 @@ class ConvertApp:
         self.imp_mode = tk.StringVar(value="extras")
         self.imp_json_path = tk.StringVar(value="")
         self.tex_env = tk.StringVar(value="")
+        self.reorder_bones = tk.BooleanVar(value=False)
+        self.reorder_bma_path = tk.StringVar(value="")
         self._busy = False
 
         self._status_key = "status_ready"
@@ -69,6 +76,8 @@ class ConvertApp:
         self._apply_language()
         # 初始化 tex-env Entry 状态（默认勾选"导入材质参数" → 置灰）
         self._on_imp_params_change()
+        # 初始化 reorder 状态（默认不勾选 → 基准文件行置灰）
+        self._on_reorder_change()
 
     # ── UI 构建 ─────────────────────────────────────────────────────
 
@@ -144,6 +153,35 @@ class ConvertApp:
                                            variable=self.gen_cms)
         self.chk_gen_cms.grid(row=row, column=0, columnspan=3, sticky="w",
                               padx=4, pady=2)
+
+        # 是否恢复原版骨序（可选，默认不勾选）——勾选时选择原版 BMA 基准文件
+        row += 1
+        self.chk_reorder = ttk.Checkbutton(main, text=L("chk_reorder"),
+                                           variable=self.reorder_bones,
+                                           command=self._on_reorder_change)
+        self.chk_reorder.grid(row=row, column=0, columnspan=3, sticky="w",
+                              padx=4, pady=2)
+        self.hint_reorder = ttk.Label(main, text=L("hint_reorder"),
+                                      foreground="gray")
+        self.hint_reorder.grid(row=row, column=0, columnspan=3, sticky="w",
+                               padx=24, pady=(0, 2))
+
+        # 原版 BMA 基准文件行（仅勾选"恢复原版骨序"时启用）
+        row += 1
+        self.reorder_frame = ttk.Frame(main)
+        self.reorder_frame.grid(row=row, column=0, columnspan=3, sticky="we",
+                                padx=24, pady=(0, 2))
+        self.reorder_frame.columnconfigure(1, weight=1)
+        self.lbl_reorder_bma = ttk.Label(self.reorder_frame,
+                                         text=L("lbl_reorder_bma"))
+        self.lbl_reorder_bma.grid(row=0, column=0, sticky="w", padx=(0, 4))
+        self.reorder_bma_entry = ttk.Entry(self.reorder_frame,
+                                           textvariable=self.reorder_bma_path)
+        self.reorder_bma_entry.grid(row=0, column=1, sticky="we", padx=2)
+        self.btn_reorder_bma = ttk.Button(self.reorder_frame,
+                                          text=L("btn_browse"),
+                                          command=self._pick_reorder_bma)
+        self.btn_reorder_bma.grid(row=0, column=2, padx=2)
 
         # 导入材质参数（extras.gameMaterial）复选框 —— 勾选时 env 用 GLB extras，
         # tex-env 手输字段置灰；不勾时手输 tex-env 生效（留空则自动生成中性 cubemap）
@@ -239,6 +277,9 @@ class ConvertApp:
         self.hint_game_scale.configure(text=L("hint_game_scale"))
         self.chk_gen_bsa.configure(text=L("chk_gen_bsa"))
         self.chk_gen_cms.configure(text=L("chk_gen_cms"))
+        self.chk_reorder.configure(text=L("chk_reorder"))
+        self.hint_reorder.configure(text=L("hint_reorder"))
+        self.lbl_reorder_bma.configure(text=L("lbl_reorder_bma"))
         self.chk_imp_params.configure(text=L("chk_imp_params"))
         self.hint_imp_params.configure(text=L("hint_imp_params"))
         self.hint_params_edit.configure(text=L("hint_params_edit"))
@@ -283,6 +324,19 @@ class ConvertApp:
             filetypes=[(L("ft_json"), "*.json"), (L("all_files"), "*.*")])
         if path:
             self.imp_json_path.set(path)
+
+    def _on_reorder_change(self):
+        """勾选"恢复原版骨序"→ 基准 BMA 文件行可编辑；不勾 → 置灰。"""
+        state = "normal" if self.reorder_bones.get() else "disabled"
+        self.reorder_bma_entry.configure(state=state)
+        self.btn_reorder_bma.configure(state=state)
+
+    def _pick_reorder_bma(self):
+        path = filedialog.askopenfilename(
+            title=L("dlg_reorder_title"),
+            filetypes=[(L("ft_bma"), "*.bma"), (L("all_files"), "*.*")])
+        if path:
+            self.reorder_bma_path.set(path)
 
     # ── 文件选择 ────────────────────────────────────────────────────
 
@@ -344,6 +398,20 @@ class ConvertApp:
         self._log(L("log_start_convert", glb=glb))
         self._log(L("log_gs", out_dir=out_dir, mesh_gs=gs_mesh, anim_gs=gs_anim))
 
+        reorder_bones = bool(self.reorder_bones.get())
+        reorder_bma = self.reorder_bma_path.get().strip()
+        if reorder_bones and not reorder_bma:
+            self._busy = False
+            self.convert_btn.configure(state="normal")
+            messagebox.showwarning(L("notice"), L("warn_no_reorder_bma"))
+            return
+        if reorder_bones and not os.path.isfile(reorder_bma):
+            self._busy = False
+            self.convert_btn.configure(state="normal")
+            messagebox.showwarning(L("notice"), L("warn_reorder_not_found",
+                                                   path=reorder_bma))
+            return
+
         threading.Thread(target=self._worker,
                          args=(glb, out_name, out_dir, gs_mesh, gs_anim,
                                bool(self.gen_bsa.get()),
@@ -352,12 +420,13 @@ class ConvertApp:
                                 else self.tex_env.get().strip()),
                                bool(self.imp_params.get()),
                                self.imp_mode.get(),
-                               self.imp_json_path.get().strip()),
+                               self.imp_json_path.get().strip(),
+                               reorder_bones, reorder_bma),
                          daemon=True).start()
 
     def _worker(self, glb, out_name, out_dir, gs_mesh, gs_anim, gen_bsa,
                 gen_cms, tex_env, imp_params, imp_mode="extras",
-                imp_json=""):
+                imp_json="", reorder_bones=False, reorder_bma=""):
         """后台线程：探测动画 → 转换 BMA → 可选 BSA → 可选 CMS，回主线程更新状态。
 
         tex-env 三分支（R8.2）：
@@ -369,6 +438,10 @@ class ConvertApp:
           - extras（默认）→ 从 GLB material extras 读（glb_to_bma 默认）
           - json → 传 --game-material-json <imp_json>（bma_to_glb 导出的 sidecar，
             Blender 往返不丢参数；env 仍从 GLB images 识别，gameMaterial 不含贴图名）
+
+        骨序恢复（R8.8）：勾选"恢复原版骨序"且已选基准 → glb_to_bma 追加
+          --reorder-to <reorder_bma>（写 BMA 后按原版骨序重排，可配原版 BSA）；
+          BSA 步用重排后 BMA 作 skeleton，自动一致。
         """
         try:
             # 1. 探测 GLB 是否含动画（glb_to_bsa 对无动画 GLB 硬报 duration=0）
@@ -389,6 +462,8 @@ class ConvertApp:
             self._ui(lambda: self._set_status("status_convert_bma"))
             bma_cmd = [os.path.join(GUI_DIR, "glb_to_bma.py"),
                        glb, bma_out, "--game-scale", str(gs_mesh)]
+            if reorder_bones and reorder_bma:
+                bma_cmd += ["--reorder-to", reorder_bma]
             if imp_params and imp_mode == "json" and imp_json:
                 bma_cmd += ["--game-material-json", imp_json]
             if tex_env:

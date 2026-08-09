@@ -67,6 +67,13 @@ STRINGS: dict = {
                            "Blender GLB 的 game-scale 未标定，待后续处理",
         "chk_gen_bsa": "若 GLB 含动画则同时生成 BSA",
         "chk_gen_cms": "生成碰撞网格（.cms）",
+        "chk_reorder": "恢复原版骨序（reorder）",
+        "hint_reorder": "勾选后按原版 BMA 骨序重排读回 BMA（Blender 导出会重排 "
+                        "joints，不恢复则配原版 BSA 会动画扭曲）",
+        "lbl_reorder_bma": "原版 BMA 基准文件:",
+        "dlg_reorder_title": "选择原版 BMA 基准文件",
+        "warn_no_reorder_bma": "请选择原版 BMA 基准文件（勾选恢复原版骨序时）",
+        "warn_reorder_not_found": "原版 BMA 基准文件不存在：\n{path}",
         "chk_imp_params": "导入材质参数（extras.gameMaterial）",
         "hint_imp_params": "材质块亮度/颜色参数经 GLB 的 material extras 携带，读回 "
                            "时恢复原版值；勾选时环境贴图用 GLB extras（tex-env 置灰），"
@@ -172,6 +179,16 @@ STRINGS: dict = {
                            "NOT calibrated — to be handled later",
         "chk_gen_bsa": "Also generate BSA if the GLB contains animations",
         "chk_gen_cms": "Generate collision mesh (.cms)",
+        "chk_reorder": "Restore original bone order (reorder)",
+        "hint_reorder": "When checked, the read-back BMA is reordered to the "
+                        "original BMA's bone order (Blender re-exports joints "
+                        "in a different order; without this, pairing with the "
+                        "ORIGINAL BSA distorts animation)",
+        "lbl_reorder_bma": "Original BMA reference:",
+        "dlg_reorder_title": "Select the original BMA reference file",
+        "warn_no_reorder_bma": "Please select the original BMA reference file "
+                               "(when restoring bone order)",
+        "warn_reorder_not_found": "Original BMA reference file not found:\n{path}",
         "chk_imp_params": "Import material params (extras.gameMaterial)",
         "hint_imp_params": "Material-block brightness/color params are carried in "
                            "the GLB material extras and restored on read-back; "
@@ -284,6 +301,16 @@ STRINGS: dict = {
                            "НЕ откалиброван — будет обработан позже",
         "chk_gen_bsa": "Также создавать BSA, если в GLB есть анимации",
         "chk_gen_cms": "Создавать collision mesh (.cms)",
+        "chk_reorder": "Восстановить исходный порядок костей (reorder)",
+        "hint_reorder": "При включении прочитанный BMA переупорядочивается по "
+                        "порядку костей исходного BMA (Blender переэкспортирует "
+                        "joints в другом порядке; без этого сочетание с "
+                        "ИСХОДНЫМ BSA искажает анимацию)",
+        "lbl_reorder_bma": "Исходный файл BMA (эталон):",
+        "dlg_reorder_title": "Выберите исходный файл BMA (эталон)",
+        "warn_no_reorder_bma": "Выберите исходный файл BMA (эталон) — при "
+                               "восстановлении порядка костей",
+        "warn_reorder_not_found": "Исходный файл BMA не найден:\n{path}",
         "chk_imp_params": "Импортировать параметры материала "
                           "(extras.gameMaterial)",
         "hint_imp_params": "Параметры яркости/цвета блока материала переносятся "

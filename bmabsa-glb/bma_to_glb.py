@@ -340,7 +340,8 @@ def _rest_trs(jw_rot: List[List[float]], jw_pos: List[List[float]],
     return out
 
 
-def _extract_mesh(mesh: dict, game_scale: float, n_joints: int):
+def _extract_mesh(mesh: dict, game_scale: float, n_joints: int,
+                  joint_offset: int = _DUMMY_COUNT):
     """Vertex arrays → (pos_flat, nrm_flat, uv_flat, joints_flat, weights_flat).
 
     Art-space:
@@ -351,10 +352,17 @@ def _extract_mesh(mesh: dict, game_scale: float, n_joints: int):
         applies that so the mesh wraps the skeleton.  Adaptive files
         decode == render.
       - NORMAL = ``(-nx, ny, -nz)`` (unit vectors — no scale).
-      - JOINTS_0 = slot→global (bone_remap) then **−3** (dummy offset —
-        joints list = [3..N-1], real bones only).  gj<3/255 → joint 0
-        fallback (weight is 0 there in valid data).
+      - JOINTS_0 = slot→global (bone_remap) then **−joint_offset** (dummy
+        offset — joints list = [3..N-1] for normal files, real bones only).
+        gj<offset/255 → joint 0 fallback (weight is 0 there in valid data).
       - UV verbatim, WEIGHTS_0 /255.
+
+    ``joint_offset`` = 3 for normal models (dummies stripped, gj≥3 →
+    ji=gj−3, gj<3 is a dummy non-joint → fallback 0); = 0 for BMA with ≤3
+    bones (a_diablo_*platform / sea_* / windmill01 / codelock-* …) where
+    no dummies are stripped and every bone is a real joint (boxl12 /
+    bone01 …) → ji=gj direct mapping (gj<3 is a real joint, not a dummy).
+    gj==255 (NO_BONE) always falls back to 0.
     """
     verts = mesh["verts"]
     indices = mesh["indices"]
@@ -397,11 +405,12 @@ def _extract_mesh(mesh: dict, game_scale: float, n_joints: int):
         for b_i in range(4):
             slot = bones[b_i] if b_i < len(bones) else 0
             gj = remap[slot] if (slot != 255 and slot < len(remap)) else 255
-            # joints = [3..N-1] (real bones only, dummies stripped): global
-            # bone gj (>=3) → JOINTS_0 = gj−3.  gj<3/255 → joint 0 fallback
-            # (weight is 0 there in valid data).
-            if gj != 255 and gj >= _DUMMY_COUNT:
-                ji = gj - _DUMMY_COUNT
+            # joints list (see convert): [3..N-1] when dummies are stripped
+            # (joint_offset=3), ALL bones 0..N-1 for ≤3-bone files
+            # (joint_offset=0).  gj==255/NO_BONE → joint 0 fallback (weight
+            # is 0 there in valid data).
+            if gj != 255 and gj >= joint_offset:
+                ji = gj - joint_offset
                 joints_flat.append(min(ji, n_joints - 1) if n_joints else 0)
             else:
                 joints_flat.append(0)
@@ -409,16 +418,21 @@ def _extract_mesh(mesh: dict, game_scale: float, n_joints: int):
     return pos_flat, nrm_flat, uv_flat, joints_flat, weights_flat
 
 
-def _extract_animation(frames: list, n_joints: int, anim_gs: float, fps: float):
+def _extract_animation(frames: list, n_joints: int, anim_gs: float, fps: float,
+                       joint_offset: int = _DUMMY_COUNT):
     """BSA frames → (times, trans, rots) channel arrays in METRES.
 
     De-conjugated (the inverse of the forward pipeline's conjugation, so
     glb_to_bsa's ``_conjugate_quat`` / ``_conjugate_pos`` read the original
     BSA values back): quat ``(-qx,qy,-qz,qw)``, pos ``(-tx*gs, ty*gs,
     -tz*gs)`` with gs=game_scale default 0.75 → metres.  Bone index = ``ji
-    + DUMMY_COUNT`` (BSA frame slots 3..N-1 are the real bones; the 3 dummy
-    identities are skipped).  One trailing guard key (duplicated output)
-    keeps glb_to_bsa's frame count from dropping the last frame.
+    + joint_offset`` (BSA frame slots 3..N-1 are the real bones for normal
+    models; the 3 dummy identities are skipped).  One trailing guard key
+    (duplicated output) keeps glb_to_bsa's frame count from dropping the
+    last frame.
+
+    ``joint_offset`` = 3 (normal, skip the dummy slots) or 0 (BMA with ≤3
+    bones — no dummies stripped, BSA slots 0..bc-1 are all real bones).
     """
     n_frames = len(frames)
     times = [fi / fps for fi in range(n_frames)]
@@ -428,7 +442,7 @@ def _extract_animation(frames: list, n_joints: int, anim_gs: float, fps: float):
     for fi in range(n_frames):
         fr = frames[fi]
         for ji in range(n_joints):
-            pos_g, quat_g = fr[ji + _DUMMY_COUNT]  # real bones 3..N-1
+            pos_g, quat_g = fr[ji + joint_offset]  # real bones (see docstring)
             qx, qy, qz, qw = quat_g
             tx, ty, tz = pos_g
             trans[ji].extend([-tx * anim_gs, ty * anim_gs, -tz * anim_gs])
@@ -659,12 +673,15 @@ def convert(mesh: dict, frames: Optional[list],
       Blender-exported roots with a baked 0.01 scale are ×100), so this
       all-metre output needs no scale cancellation.
     - Dummies stripped: only real bones 3..N-1 become glTF nodes
-      (joints = [3..N-1]).
+      (joints = [3..N-1]).  **Empty-joints fix**: BMA with ≤3 bones
+      (a_diablo_*platform / sea_* / windmill01 / codelock-* …) skip the
+      strip — every bone is a real joint (strip_dummies = n_all > 3).
     - Node rest TRS = Ry180-conjugated verbatim `[R^T|−R^T·t]` local
       composition (`_rest_trs` on conjugated jointWorld).
     - IBM = ``R·B·R`` (Ry180 conjugate of the BMA bind, translation
       ×game_scale → metres) column-major — unit rotation.
-    - JOINTS_0 = slot→global−3 (see `_extract_mesh`).
+    - JOINTS_0 = slot→global−joint_offset (3 = stripped normal models,
+      0 = ≤3-bone models; see `_extract_mesh`).
     - Animation = BSA de-conjugated (quat ``(-qx,qy,-qz,qw)``, pos
       ``(-tx·gs, ty·gs, -tz·gs)``), translation ×game_scale.
     """
@@ -672,13 +689,23 @@ def convert(mesh: dict, frames: Optional[list],
 
     names, jw_rot, jw_pos, parents = _extract_skeleton(mesh, game_scale)
     n_all = len(names)              # all BMA bones incl. the 3 dummies
-    n_joints = n_all - _DUMMY_COUNT  # joints = real bones 3..N-1 only
+    # Empty-joints fix: "strip the 3 dummies" assumes bones 0-2 are scene
+    # root/rootdummy/bone01.  For BMA with ≤3 bones (a_diablo_*platform /
+    # sea_* / windmill01 / codelock-* …) that assumption fails — these are
+    # REAL bones (boxl12 / bone01 / rootdummy+box01 …), just few of them.
+    # The old n_joints = n_all−3 ≤ 0 produced skins[0].joints=[] → Blender
+    # import IndexError.  Fix: strip dummies only when real bones remain;
+    # otherwise every bone is a real joint (joint_offset=0, JOINTS_0 maps
+    # gj→ji directly).
+    strip_dummies = n_all > _DUMMY_COUNT
+    n_joints = (n_all - _DUMMY_COUNT) if strip_dummies else n_all
+    joint_offset = _DUMMY_COUNT if strip_dummies else 0
     if frames:
         bsa_bc = len(frames[0]) if frames else 0
         if bsa_bc != len(mesh["skeleton"]):
             print(f"[warn] BSA bone count {bsa_bc} != BMA {len(mesh['skeleton'])}; "
                   f"truncating animation to available bones")
-        n_anim = min(n_joints, max(0, bsa_bc - _DUMMY_COUNT))
+        n_anim = min(n_joints, max(0, bsa_bc - joint_offset))
         if n_anim < n_joints:
             print(f"[warn] BSA provides {n_anim} joints < BMA {n_joints}; "
                   f"clamping skeleton/animation to {n_anim}")
@@ -686,13 +713,16 @@ def convert(mesh: dict, frames: Optional[list],
 
     rests = _rest_trs(jw_rot, jw_pos, parents)
 
-    # ── Nodes: real bones 3..N-1 + mesh (no Armature container) ─────────
+    # ── Nodes: real bones + mesh (no Armature container) ────────────────
     # The root real bone (BMA parent < 3) is the glTF scene root and
     # skin.skeleton points at it; the forward reader's root-bone ×100 is
     # adaptive, so this all-metre output reads back without cancellation.
-    # Dummies (bones 0-2) are NOT emitted.
+    # Dummies (bones 0-2) are NOT emitted for normal models.
     bone_nodes: Dict[int, int] = {}   # BMA bone index → glTF node index
-    real_bones = list(range(_DUMMY_COUNT, n_all))
+    # real bones = [3..N-1] when dummies are stripped (normal models);
+    # ALL bones 0..N-1 for ≤3-bone BMA (empty-joints fix).
+    real_bones = (list(range(_DUMMY_COUNT, n_all)) if strip_dummies
+                  else list(range(n_all)))
     for bi in real_bones:
         node: Dict[str, Any] = {"name": names[bi]}
         t, q = rests[bi]
@@ -702,14 +732,23 @@ def convert(mesh: dict, frames: Optional[list],
         bone_nodes[bi] = len(w._nodes) - 1
     for bi in real_bones:
         p = parents[bi]
-        if p >= _DUMMY_COUNT and p < n_all:
+        # Parent-link fix: the old ``p >= _DUMMY_COUNT`` assumed dummies are
+        # stripped (normal-model parents are ≥3).  For ≤3-bone BMA (no
+        # stripping, real_bones = 0..N-1) parent indices are 0/1/2 — the old
+        # condition treated them all as roots, children links were lost, and
+        # the forward reader's skeleton rebuild (parents derived from
+        # children) got all −1 (broken hierarchy).  Correct test = is the
+        # parent inside real_bones (normal models ⟺ p>=3; ≤3-bone models
+        # ⟺ p>=0).
+        if p in real_bones:
             w._nodes[bone_nodes[p]].setdefault("children", []).append(bone_nodes[bi])
-        # else: root real bone (BMA parent < 3) — no parent node; it is a
-        # glTF scene root (parent = -1).
+        # else: root real bone (parent outside real_bones, e.g. dummy 0-2
+        # for normal models / -1) — no parent node; it is a glTF scene root
+        # (parent = -1).
 
     # ── Mesh primitive (single, all groups collapsed) ──────────────
     pos_flat, nrm_flat, uv_flat, joints_flat, weights_flat = \
-        _extract_mesh(mesh, game_scale, n_joints)
+        _extract_mesh(mesh, game_scale, n_joints, joint_offset)
     indices = mesh["indices"]
     vert_count = len(mesh["verts"])
 
@@ -726,40 +765,49 @@ def convert(mesh: dict, frames: Optional[list],
         _pack_ushort(indices) if use_ushort else _pack_uint(indices), _TARGET_INDEX)
     idx_acc = w.add_accessor(idx_bv, len(indices), idx_comp, "SCALAR")
 
-    joint_bv = w.add_buffer_view(_pack_ubyte(joints_flat), _TARGET_ARRAY)
-    joint_acc = w.add_accessor(joint_bv, vert_count, 5121, "VEC4")
-    weight_bv = w.add_buffer_view(_pack_float(weights_flat), _TARGET_ARRAY)
-    weight_acc = w.add_accessor(weight_bv, vert_count, 5126, "VEC4", _min_max(weights_flat, 4))
+    # Empty-joints fix: JOINTS_0/WEIGHTS_0 + IBM are written only when
+    # joints exist.  n_joints <= 0 (n_all==0 abnormal file, or the defensive
+    # path where BSA bone count < joint_offset) → no skin; these attributes
+    # are meaningless without one.
+    has_joints = n_joints > 0
+    if has_joints:
+        joint_bv = w.add_buffer_view(_pack_ubyte(joints_flat), _TARGET_ARRAY)
+        joint_acc = w.add_accessor(joint_bv, vert_count, 5121, "VEC4")
+        weight_bv = w.add_buffer_view(_pack_float(weights_flat), _TARGET_ARRAY)
+        weight_acc = w.add_accessor(weight_bv, vert_count, 5126, "VEC4", _min_max(weights_flat, 4))
 
-    # IBM accessor (column-major MAT4 per joint).  IBM = R·B·R (Ry180
-    # conjugate of the BMA bind, translation × game_scale → metres) — unit
-    # rotation.  NOT inv(wb), NOT plain bind: the forward reader's read-back
-    # needs IBM = R·B·R so bind' = R·IBM·R = B, and Blender's pick_bind_pose
-    # (rest from IBM) needs unit rotation to place non-root bones correctly.
-    skel = mesh["skeleton"]
-    ibm_flat: List[float] = []
-    for bi in range(_DUMMY_COUNT, _DUMMY_COUNT + n_joints):   # real bones 3..N-1
-        m = skel[bi][7]
-        ibm_flat.extend([
-            m[0], -m[1], m[2], 0.0,
-            -m[4], m[5], -m[6], 0.0,
-            m[8], -m[9], m[10], 0.0,
-            -m[12] * game_scale, m[13] * game_scale, -m[14] * game_scale, 1.0,
-        ])
-    ibm_bv = w.add_buffer_view(_pack_float(ibm_flat))
-    ibm_acc = w.add_accessor(ibm_bv, n_joints, 5126, "MAT4")
+        # IBM accessor (column-major MAT4 per joint).  IBM = R·B·R (Ry180
+        # conjugate of the BMA bind, translation × game_scale → metres) — unit
+        # rotation.  NOT inv(wb), NOT plain bind: the forward reader's read-back
+        # needs IBM = R·B·R so bind' = R·IBM·R = B, and Blender's pick_bind_pose
+        # (rest from IBM) needs unit rotation to place non-root bones correctly.
+        skel = mesh["skeleton"]
+        ibm_flat: List[float] = []
+        # real bones 3..N-1 (stripped) or ALL bones (≤3-bone BMA) — same set
+        # as real_bones[:n_joints].
+        for bi in real_bones[:n_joints]:
+            m = skel[bi][7]
+            ibm_flat.extend([
+                m[0], -m[1], m[2], 0.0,
+                -m[4], m[5], -m[6], 0.0,
+                m[8], -m[9], m[10], 0.0,
+                -m[12] * game_scale, m[13] * game_scale, -m[14] * game_scale, 1.0,
+            ])
+        ibm_bv = w.add_buffer_view(_pack_float(ibm_flat))
+        ibm_acc = w.add_accessor(ibm_bv, n_joints, 5126, "MAT4")
 
     prim: Dict[str, Any] = {
         "attributes": {
             "POSITION": pos_acc,
             "NORMAL": nrm_acc,
             "TEXCOORD_0": uv_acc,
-            "JOINTS_0": joint_acc,
-            "WEIGHTS_0": weight_acc,
         },
         "indices": idx_acc,
         "mode": 4,
     }
+    if has_joints:
+        prim["attributes"]["JOINTS_0"] = joint_acc
+        prim["attributes"]["WEIGHTS_0"] = weight_acc
 
     # Material/texture: carry the FULL BMA texture set (diffuse + specular +
     # env) as glTF image URIs so glb_to_bma can round-trip a
@@ -840,22 +888,36 @@ def convert(mesh: dict, frames: Optional[list],
         prim["material"] = 0
 
     meshes = [{"primitives": [prim]}]
-    joint_nodes = [bone_nodes[bi] for bi in real_bones[:n_joints]]  # [3..N-1]
-    # skin.skeleton = the root real bone node (first joint = bip01) —
-    # there is no Armature node to point at.
-    root_real_idx = (joint_nodes[0] if joint_nodes
-                     else bone_nodes[real_bones[0]] if real_bones else 0)
-    skins = [{
-        "inverseBindMatrices": ibm_acc,
-        "joints": joint_nodes,
-        "skeleton": root_real_idx,
-    }]
+    # Empty-joints fix: with n_joints>0 the joints list is non-empty
+    # (normal models [3..N-1] = real_bones[:n_joints]; ≤3-bone models =
+    # all bones).  n_joints<=0 (n_all==0 abnormal file / defensive BSA
+    # path) → no skin, mesh node does not reference a skin, and
+    # JOINTS_0/WEIGHTS_0 attributes are absent (has_joints=False above) —
+    # the output imports cleanly in Blender.
+    if has_joints:
+        joint_nodes = [bone_nodes[bi] for bi in real_bones[:n_joints]]
+        # skin.skeleton = the root real bone node (first joint = bip01) —
+        # there is no Armature node to point at.
+        root_real_idx = joint_nodes[0]
+        skins = [{
+            "inverseBindMatrices": ibm_acc,
+            "joints": joint_nodes,
+            "skeleton": root_real_idx,
+        }]
 
-    mesh_node_idx = len(w._nodes)
-    mesh_node: Dict[str, Any] = {"name": "Mesh", "mesh": 0, "skin": 0}
-    w._nodes.append(mesh_node)
+        mesh_node_idx = len(w._nodes)
+        mesh_node: Dict[str, Any] = {"name": "Mesh", "mesh": 0, "skin": 0}
+        w._nodes.append(mesh_node)
 
-    scene_nodes = [root_real_idx, mesh_node_idx]
+        scene_nodes = [root_real_idx, mesh_node_idx]
+    else:
+        # defensive: no joints at all → static mesh (no skin, no
+        # JOINTS/WEIGHTS attributes).
+        skins = []
+        mesh_node_idx = len(w._nodes)
+        mesh_node: Dict[str, Any] = {"name": "Mesh", "mesh": 0}
+        w._nodes.append(mesh_node)
+        scene_nodes = [mesh_node_idx]
     scene = {"nodes": scene_nodes}
 
     # ── Animation channels (BSA) ───────────────────────────────────
@@ -864,7 +926,8 @@ def convert(mesh: dict, frames: Optional[list],
         # All-metre: animation translation = game_units × game_scale (metres),
         # same chain as mesh/bind.  (anim_gs param kept for API compat;
         # callers should pass game_scale.)  BSA de-conjugated — no verbatim.
-        times, trans, rots = _extract_animation(frames, n_joints, game_scale, fps)
+        times, trans, rots = _extract_animation(frames, n_joints, game_scale,
+                                                fps, joint_offset)
         time_bv = w.add_buffer_view(_pack_float(times))
         time_acc = w.add_accessor(time_bv, len(times), 5126, "SCALAR")
         n_keys = len(times)
