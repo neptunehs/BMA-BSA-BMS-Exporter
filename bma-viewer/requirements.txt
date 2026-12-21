@@ -1,0 +1,19 @@
+# BMA Viewer — runtime dependencies
+#
+# Install:  python -m pip install -r requirements.txt
+#
+# Only third-party packages the viewer actually imports are listed
+# (AST scan over bma_viewer.py + lib/*.py):
+#   - numpy      : lib/bma_model.py, bma_viewer.py
+#   - matplotlib : bma_viewer.py  (TkAgg backend ships inside matplotlib;
+#                  no PyQt/PySide needed)
+# Everything else is stdlib: tkinter, zlib (DDS -> PNG in lib/dds_decoder.py),
+# struct, os, sys, math.
+#
+# Lower bounds are the versions this build was verified against
+# (Python 3.10.11 / numpy 2.2.6 / matplotlib 3.10.9). Upper bounds are
+# deliberately wide; loosen them only after re-running the viewer checks
+# (translation refresh + the unit-test suite).
+
+numpy>=2.2,<3
+matplotlib>=3.10,<4
