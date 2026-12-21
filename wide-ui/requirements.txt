@@ -1,0 +1,3 @@
+# No third-party dependencies.
+# tkinter (bundled with CPython on Windows) is the only GUI dependency; the
+# migration kernel, the resource resolver and the i18n table are pure stdlib.
