@@ -1,0 +1,182 @@
+{
+ "schema_version": 1,
+ "generator": "gui/convert/homm6/sync_lib.py",
+ "repo_root": "D:\\bmabms2obj",
+ "layout": [
+  "homm6/tools",
+  "scripts",
+  "gui/bma-viewer/lib"
+ ],
+ "seeds": [
+  "orc_io",
+  "mat_scan",
+  "mat_plan",
+  "tex_stats",
+  "tex_to_kb",
+  "make_ghost_tex",
+  "gobj_to_bma",
+  "gobj_to_bsa",
+  "gobj_bind_validate",
+  "gobj_extract",
+  "gobj_parse",
+  "bma_model",
+  "bsa_io",
+  "dds_decoder",
+  "dds_dxt1_compress",
+  "make_cubemap"
+ ],
+ "modules": 20,
+ "count": 25,
+ "files": [
+  {
+   "module": "bma_material_edit",
+   "source": "gui/bma-viewer/lib/bma_material_edit.py",
+   "sha256": "578ad6f8be0563fc49f07add823f0fdfaa33e53a49c794d3bf97bf4b7326396c",
+   "bytes": 58342
+  },
+  {
+   "module": "bma_model",
+   "source": "gui/bma-viewer/lib/bma_model.py",
+   "sha256": "1ce3ef246588d4d259adcf7c2d32bd32ecb9159c07965bb1473fea4ba4cdc514",
+   "bytes": 36952
+  },
+  {
+   "module": "bma_writer",
+   "source": "scripts/bma_writer.py",
+   "sha256": "30922e52ba7f826d21b855d230af9c9dcb77d5bf01416b91028e1f8cdf4f932b",
+   "bytes": 112970
+  },
+  {
+   "module": "bma_writer",
+   "source": "gui/bma-viewer/lib/bma_writer.py",
+   "sha256": "cc4cf7f69b6fde157f0463788493c68c63d115fe8df0b6287ba6e8c1c31f9722",
+   "bytes": 108746
+  },
+  {
+   "module": "bms_reader",
+   "source": "scripts/bms_reader.py",
+   "sha256": "1f6f8f3d51c212b2270a9f504a60ae5ce575584e0563eb8d6e1d0aca3e8c6dd0",
+   "bytes": 28184
+  },
+  {
+   "module": "bms_reader",
+   "source": "gui/bma-viewer/lib/bms_reader.py",
+   "sha256": "15c8d7d995c0b8a2ed37fd242b577002bbdb595701177953d1972916924947e6",
+   "bytes": 26191
+  },
+  {
+   "module": "bms_writer",
+   "source": "scripts/bms_writer.py",
+   "sha256": "f5d072a3fa40f4eccab3775145cfbed176b71d15bf3eab27ea6c374cff5ddea3",
+   "bytes": 50682
+  },
+  {
+   "module": "bms_writer",
+   "source": "gui/bma-viewer/lib/bms_writer.py",
+   "sha256": "2a871f076ef7550baab18d1c6d364b4985ddf8fe3e3cb65fb7c6f98f8c4023bf",
+   "bytes": 42646
+  },
+  {
+   "module": "bsa_io",
+   "source": "scripts/bsa_io.py",
+   "sha256": "7231bbebde24fdca37f0c7c612a350785722a0ea2bf0426096a7f3a910a0843b",
+   "bytes": 9399
+  },
+  {
+   "module": "bsa_io",
+   "source": "gui/bma-viewer/lib/bsa_io.py",
+   "sha256": "cdca5a10bd7adecce68d8f77226d67791f840f9bf5623c32dcb237adc7a30ae2",
+   "bytes": 8115
+  },
+  {
+   "module": "dds_decoder",
+   "source": "scripts/dds_decoder.py",
+   "sha256": "3b7465d88846bda480733a8b9c268464c87fee924f23b6083c55abe5edda6538",
+   "bytes": 13344
+  },
+  {
+   "module": "dds_decoder",
+   "source": "gui/bma-viewer/lib/dds_decoder.py",
+   "sha256": "0f73da8ff3af959c3005907114e2cec7265fcd4e28f3860ed7b6a206f6313f86",
+   "bytes": 12988
+  },
+  {
+   "module": "dds_dxt1_compress",
+   "source": "scripts/dds_dxt1_compress.py",
+   "sha256": "139d4f1cb9bf6a2242899d0f9dee279b75cccc2a689030adceec329eb862deae",
+   "bytes": 13063
+  },
+  {
+   "module": "gobj_bind_validate",
+   "source": "homm6/tools/gobj_bind_validate.py",
+   "sha256": "b46a99564e2cf71f138396f653a28b62190b81f83404f401b06405d34ca553b4",
+   "bytes": 11622
+  },
+  {
+   "module": "gobj_extract",
+   "source": "homm6/tools/gobj_extract.py",
+   "sha256": "f481675074c028ca6d2fba34a7634e2b743508abc770604c102fca2093ed3c28",
+   "bytes": 33811
+  },
+  {
+   "module": "gobj_parse",
+   "source": "homm6/tools/gobj_parse.py",
+   "sha256": "d9f0de76c6c193aa83bbde3f75387ec56154e359cbc457f4f5de04458a9d60e2",
+   "bytes": 16501
+  },
+  {
+   "module": "gobj_to_bma",
+   "source": "homm6/tools/gobj_to_bma.py",
+   "sha256": "00389cc9a36e48d20c0ae999b4abfea4a34fd169d809c87c448a886b90adbde8",
+   "bytes": 74059
+  },
+  {
+   "module": "gobj_to_bsa",
+   "source": "homm6/tools/gobj_to_bsa.py",
+   "sha256": "cef04cc210284ca591d08715ed5c473d93d0efe3a882db030a6bc4cc6c60460e",
+   "bytes": 33087
+  },
+  {
+   "module": "make_cubemap",
+   "source": "scripts/make_cubemap.py",
+   "sha256": "cbd83e755fd4f57d1f563aa45f05b2124252ab4e3f6db6bd47bb2f08e1903aa0",
+   "bytes": 8634
+  },
+  {
+   "module": "make_ghost_tex",
+   "source": "homm6/tools/make_ghost_tex.py",
+   "sha256": "09bfd8a1dd057207a924891d0c4d8501e3116aa8960418f778c617cb73387f38",
+   "bytes": 5717
+  },
+  {
+   "module": "mat_plan",
+   "source": "homm6/tools/mat_plan.py",
+   "sha256": "80e3f254fc203e0a9f8f5414835c24d6b75afba4383ab1c9ade8b471de35c064",
+   "bytes": 16279
+  },
+  {
+   "module": "mat_scan",
+   "source": "homm6/tools/mat_scan.py",
+   "sha256": "13462618adca1749264264e03c2a0e3fc669e3ad571be9f2b11ec65c25451790",
+   "bytes": 5539
+  },
+  {
+   "module": "orc_io",
+   "source": "homm6/tools/orc_io.py",
+   "sha256": "cfa437e10498498b0ae323b97d856eaa994bba332a127e21119f458996797a56",
+   "bytes": 13182
+  },
+  {
+   "module": "tex_stats",
+   "source": "homm6/tools/tex_stats.py",
+   "sha256": "c1f19b486b85c2dfe8757a23d556d33ed1fb0907041947655f51ee03c461d031",
+   "bytes": 3852
+  },
+  {
+   "module": "tex_to_kb",
+   "source": "homm6/tools/tex_to_kb.py",
+   "sha256": "6188b1746176712451b47404eb60207875a99d4b3d50af274ed9158cfb2e7aab",
+   "bytes": 21843
+  }
+ ]
+}

@@ -1,0 +1,9 @@
+# gui/convert/homm6 -- HoMM6 -> BMA/BSA full conversion
+#
+# The GUI itself is pure standard library (tkinter).  numpy is required by the
+# vendored conversion tools: bsa_io / gobj_to_bsa / tex_stats / make_ghost_tex /
+# dds_dxt1_compress all use it.
+#
+# tkinter ships WITH CPython on Windows and macOS; on Debian/Ubuntu it is a
+# separate OS package:  apt install python3-tk
+numpy
