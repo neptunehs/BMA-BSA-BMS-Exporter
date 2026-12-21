@@ -1,0 +1,205 @@
+{
+  "manifest_version": "gui/npz-bmabsa/public_runtime/1",
+  "generated_utc": "2026-11-28",
+  "toolset": "gui/npz-bmabsa",
+  "pipeline_version": "npz_pipeline/4",
+  "report_version": "npz_pipeline.report/1",
+  "validate_version": "npz_pipeline.validate/2",
+  "policy": "Explicit allowlist of the runtime files shipped with this public toolset. Hashes are recorded for integrity checking; the public runtime is self-contained and does not read the authoring tree.",
+  "allowlist": [
+    {
+      "public": "npz_pipeline/__init__.py",
+      "public_sha256": "fcf4dd53a05d5584e68e6f1af994b0a940a0c87dd26e8e4fb97f80b2242121f5",
+      "note": "verbatim",
+      "public_copy_modified": false
+    },
+    {
+      "public": "npz_pipeline/correspondence.py",
+      "public_sha256": "c70215f042ccdd5855c1fc3e8135503456ae7805e332e127b61cb292962d910e",
+      "note": "public copy reworded for self-containment; AST verified structurally identical to the source (comments/message strings only)",
+      "public_copy_modified": true
+    },
+    {
+      "public": "npz_pipeline/family.py",
+      "public_sha256": "74f49c302262bdac811006a1d028645ea4108d5d4654a380dd1da0c2e78b5c8b",
+      "note": "verbatim",
+      "public_copy_modified": false
+    },
+    {
+      "public": "npz_pipeline/job.py",
+      "public_sha256": "7c66ffaa33235f5c3150e99e5d179a3ac45e54c4215be1ef9807f16ac4f08a18",
+      "note": "verbatim; re-synced 2026-09-20 after the reviewed source changed (symmetric graft src/tgt index pairing in prepare_port_job; the previous independent `if nm in ...` appends could misalign the zip); re-synced again 2026-09-20 (M5): readback_validate now passes part_slots=graft_tgt_idxs so graft-driven part bones are excluded from the paired-rest sample",
+      "public_copy_modified": false
+    },
+    {
+      "public": "npz_pipeline/native_target.py",
+      "public_sha256": "5e51472fe4116c536ea28fe31450a8e6014f6cb78804fcb4a5c6b969410f9a04",
+      "note": "public copy reworded for self-containment; AST verified structurally identical to the source (comments/message strings only)",
+      "public_copy_modified": true
+    },
+    {
+      "public": "npz_pipeline/report.py",
+      "public_sha256": "2cdb296f9254271b4b29149db166364c18adac09a61f5268b9b8ec8b7da155d0",
+      "note": "verbatim",
+      "public_copy_modified": false
+    },
+    {
+      "public": "npz_pipeline/source_clip.py",
+      "public_sha256": "1020872970afe7555e27e1196eecdc128e370664383ff97ccc07a0af0186eb96",
+      "note": "verbatim",
+      "public_copy_modified": false
+    },
+    {
+      "public": "npz_pipeline/transfer.py",
+      "public_sha256": "1a29de0390d4de5b4f4f5712709977f58ceea57aac9defa7a3a82c3cca66ab7f",
+      "note": "public copy reworded for self-containment; AST verified structurally identical to the source (comments/message strings only)",
+      "public_copy_modified": true
+    },
+    {
+      "public": "npz_pipeline/validate.py",
+      "public_sha256": "70f2ae67e936076a6ec1a250716316ab5e96b5572d3b16714ff325564828d297",
+      "note": "public copy reworded for self-containment; AST verified structurally identical to the source (comments/message strings only); re-synced 2026-09-20 (M5): readback_validate gained part_slots and skin_vertices is vectorised via the internal _SkinPlan; VALIDATE_VERSION -> npz_pipeline.validate/2",
+      "public_copy_modified": true
+    },
+    {
+      "public": "npz_pipeline/paired_rig.py",
+      "public_sha256": "1428de5fb33760074e4a33aecccf962c0c5614267c2b44743c80b3f7a62df2e6",
+      "note": "path adjustment only: _BMA_SCALE_TOOL prefers a local bma_scale_model.py next to the toolset and falls back to <repo>/tools/bma_scale/; retarget math unchanged; re-synced 2026-09-20 (M5): estimate_rest_scale/validate_rest_pair gained exclude_slots (graft part bones are driven, not rest witnesses)",
+      "public_copy_modified": true
+    },
+    {
+      "public": "port_bsa_set.py",
+      "public_sha256": "2792a2826e6cc72b795078c77756e5a19ca52265f7ee9fdf6b819dbff06ae12b",
+      "note": "verbatim (an identifier contains a letter fragment that a token scan may flag; not an engine-analysis reference)",
+      "public_copy_modified": false
+    },
+    {
+      "public": "npz_to_bsa.py",
+      "public_sha256": "b7fbd1566a40cc3efe11ccc67264c569456924bd7202ffe69c85dfc9cb6fb77d",
+      "note": "public copy reworded for self-containment; AST verified structurally identical to the source (comments/message strings only)",
+      "public_copy_modified": true
+    },
+    {
+      "public": "auto_game_scale.py",
+      "public_sha256": "15f44ac25676c7d7fd52926fdcc43f0973e3c6f2dcbf64ef22a9e08b86f5f90e",
+      "note": "verbatim",
+      "public_copy_modified": false
+    },
+    {
+      "public": "graft_part.py",
+      "public_sha256": "59a6b403f10a51eaa703e2b0fbebf4b5b257de61e5bd7bad70cdbd3a1de846da",
+      "note": "verbatim",
+      "public_copy_modified": false
+    },
+    {
+      "public": "fbx_up_axis.py",
+      "public_sha256": "d256ba63aef12b154d6769a6d7eca846d3e755506a026d21da8dbcb6934b1ac5",
+      "note": "verbatim",
+      "public_copy_modified": false
+    },
+    {
+      "public": "bma_scale_model.py",
+      "public_sha256": "4cb524af913f79a3bf5e4d7a1d9060da070197bf303ac3839dd45770e8f0e287",
+      "note": "path adjustment only: sys.path prefers its own directory (standalone) before the dev <repo>/scripts fallback",
+      "public_copy_modified": true
+    },
+    {
+      "public": "kb_autorig_core/matrices.py",
+      "public_sha256": "281e6327f130eace54275a9b12542a8891f8a0caa930ad1ff89bc559bab08262",
+      "note": "verbatim",
+      "public_copy_modified": false
+    },
+    {
+      "public": "kb_autorig_core/reference.py",
+      "public_sha256": "25b01d1d40ca7798ebd5ed4e82b3f84450b4206c170933034c8853726ada1b53",
+      "note": "verbatim",
+      "public_copy_modified": false
+    },
+    {
+      "public": "bsa_io.py",
+      "public_sha256": "246db75a2e2afc6aa5f35519723e0a3d1d334d2bef145512602d18c8f2964e0b",
+      "note": "public copy reworded for self-containment; AST verified structurally identical to the source (comments/message strings only); REVIEWED dependency sync (adds bsa_validate)",
+      "public_copy_modified": true
+    },
+    {
+      "public": "bms_reader.py",
+      "public_sha256": "923350dc5ac749399a893f4a9ba9ef2b03abf6ccfdb2d3c9dd054553dc576c17",
+      "note": "public copy reworded for self-containment; AST verified structurally identical to the source (comments/message strings only); REVIEWED dependency sync",
+      "public_copy_modified": true
+    },
+    {
+      "public": "bma_bsa_to_npz.py",
+      "public_sha256": "b0be04e5305545ad632a19d310f577a682ddb537c8cc83991e0893feb35939f5",
+      "note": "REVIEWED dependency sync (verbatim)",
+      "public_copy_modified": false
+    },
+    {
+      "public": "bone_name_convert.py",
+      "public_sha256": "1195cee4b423501cc580027173d473523efe737910188d48283761b0986bdbea",
+      "note": "REVIEWED dependency sync (verbatim)",
+      "public_copy_modified": false
+    },
+    {
+      "public": "glb_reader.py",
+      "public_sha256": "3503657450bc8035481f56d2c773534fed76f0229565ef8de81e3d91990394f8",
+      "note": "REVIEWED dependency sync (verbatim)",
+      "public_copy_modified": false
+    },
+    {
+      "public": "glb_to_bsa.py",
+      "public_sha256": "9fead2ce69922b68d31bdd80efe76dade5b2600ae4dc87f5c3d38ebd9328445c",
+      "note": "REVIEWED dependency sync (verbatim)",
+      "public_copy_modified": false
+    },
+    {
+      "public": "fbx_to_bsa.py",
+      "public_sha256": "2348445d40216e614d4db61979f14ff3b6123ac1ca364bdb4c8a7bf170cad786",
+      "note": "REVIEWED dependency sync (verbatim)",
+      "public_copy_modified": false
+    },
+    {
+      "public": "bma_writer.py",
+      "public_sha256": "3df1948bf300031f012a4a3bdb09a471e2307a1cb5acb86217ffa258315cd823",
+      "note": "public copy reworded for self-containment; AST verified structurally identical to the source (comments/message strings only); REVIEWED dependency sync",
+      "public_copy_modified": true
+    },
+    {
+      "public": "bms_writer.py",
+      "public_sha256": "7c39c1744c112d17e51d09f33ed346ce99eaf21ed3207fed2e5fee88b41da284",
+      "note": "public copy reworded for self-containment; AST verified structurally identical to the source (comments/message strings only); REVIEWED dependency sync",
+      "public_copy_modified": true
+    }
+  ],
+  "public_only": [
+    {
+      "public": "kb_autorig_core/__init__.py",
+      "public_sha256": "7fa4d8d6d9f256bed5b291216d6aeb018b747f4609f9aa66a2355601591d90f8",
+      "note": "trimmed standalone variant: the dev __init__ eagerly re-exports the SciPy-dependent fit/weights/solve stack; the public toolset declares NumPy + stdlib only, so only matrices/reference are re-exported"
+    },
+    {
+      "public": "gui_set_worker.py",
+      "public_sha256": "0ed2c913619d390f53d9ec6fe1790b76deaa18507d675de4b7b40d94147fd154",
+      "note": "verbatim (an identifier contains a letter fragment that a token scan may flag; not an engine-analysis reference)"
+    },
+    {
+      "public": "gui_bsa_from_npz.py",
+      "public_sha256": "10eee95033b3301cd7461ec068a2c447eec297e5e3ef13200f76f118032e80c8",
+      "note": "new set tab (source model BMA+BSA or reference NPZ; clip folder/list; target; out dir; size policy + rest scale; mapping/graft; visual+game declaration; Start/Cancel/Report/Preview); single-clip flow retained. Its removed --no-swap/--no-aim flags are dropped because the reviewed kernel derives them as named policies. Uses the existing warn_no_outdir/btn_report keys instead of undefined ones, and drops an unused time import"
+    },
+    {
+      "public": "i18n.py",
+      "public_sha256": "a7573534ebf9550decc50698c8f001f8fec80a9a940beb135b1df7ecbc906c89",
+      "note": "new zh/en/ru keys for the set tab and typed result display (key sets kept identical, 155 each). Disambiguated the pre-existing duplicate key warn_no_npz (GUI1 NPZ-export output path) into warn_no_out_npz; the collision silently overwrote one tool's message"
+    },
+    {
+      "public": "gui_npz_from_bsa.py",
+      "public_sha256": "8c2d985a53fb3d7408f4c17e2cfdb763b182a9828885e3052b2989feebb72db1",
+      "note": "one-line follow-up to the i18n key disambiguation: uses warn_no_out_npz for its own 'output NPZ path' warning"
+    }
+  ],
+  "not_copied": [
+    "authoring tree/kb_autorig_core/{fit,incremental,weights,ownership,solve,reduce,retarget,finalize,manifest,adapters,target,fidelity}.py (SciPy-dependent autorig stack; not used by the NPZ port)",
+    "authoring tree/fbx_to_bma.py / authoring tree/glb_to_bma.py (not imported by the reviewed NPZ runtime; the public single-clip optional BMA step keeps the toolset-local copies)",
+    "README files and unrelated gui/ toolsets"
+  ]
+}
