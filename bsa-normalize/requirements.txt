@@ -1,0 +1,18 @@
+# BSA normalize -- runtime dependencies
+#
+# Install:  python -m pip install -r requirements.txt
+#
+# Only third-party packages the toolset actually imports are listed
+# (AST scan over gui_bsa_normalize.py + lib/*.py):
+#   - numpy : lib/bma_model.py, lib/death_pair_anchor.py,
+#             lib/locomotion_normalize.py
+# Everything else is stdlib: tkinter, zlib, struct, os, sys, math, json,
+# queue, threading, hashlib, shutil, argparse.  No matplotlib -- this toolset
+# renders tables, not 3D, so unlike gui/bma-viewer it needs nothing else.
+#
+# Lower bounds are the versions this build was verified against
+# (Python 3.10.11 / numpy 2.2.6). Upper bounds are deliberately wide;
+# tighten them only after re-running the acceptance suites, which do not
+# ship with this toolset -- see the repository's internal tools directory.
+
+numpy>=2.2,<3
