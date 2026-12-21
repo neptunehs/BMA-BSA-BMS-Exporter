@@ -1,0 +1,2 @@
+# Standard library only: tkinter (GUI) and json/struct (parser).
+# No third-party packages are required.

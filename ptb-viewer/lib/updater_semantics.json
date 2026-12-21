@@ -1,0 +1,674 @@
+{
+ "updaters": {
+  "0x01": {
+   "roles": [
+    "center.x",
+    "center.y",
+    "center.z",
+    "half.x",
+    "half.y",
+    "half.z"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "位置 += 盒内均匀随机点。前 3 个数是盒中心，后 3 个数是每轴半长（不是 min/max）。",
+   "en": "pos += uniform random point in a box: first 3 = center, last 3 = per-axis half size (not min/max).",
+   "ru": ""
+  },
+  "0x02": {
+   "roles": [
+    "radius",
+    "radius.spread"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "位置 += 半径 (arg0 ± arg1) 球内的均匀随机点（拒绝采样到球内）。",
+   "en": "pos += uniform point inside a sphere of radius (arg0 +/- arg1).",
+   "ru": ""
+  },
+  "0x03": {
+   "roles": [
+    "radius",
+    "radius.spread"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "位置 XZ += 半径 (arg0 ± arg1) 圆盘内的均匀随机点；y 不变。",
+   "en": "pos.xz += uniform point in a disc of radius (arg0 +/- arg1); y untouched.",
+   "ru": ""
+  },
+  "0x04": {
+   "roles": [
+    "size",
+    "size.spread"
+   ],
+   "writes": [
+    "size",
+    "size2"
+   ],
+   "zh": "尺寸 = 尺寸2 = (arg0 ± arg1) × 512（u16 存在 +28 与 +54）。",
+   "en": "size = size2 = (arg0 +/- arg1) * 512, stored as u16 at +28 and +54.",
+   "ru": ""
+  },
+  "0x05": {
+   "roles": [
+    "center.x",
+    "center.y",
+    "center.z",
+    "half.x",
+    "half.y",
+    "half.z"
+   ],
+   "writes": [
+    "vel"
+   ],
+   "zh": "速度 += 盒内均匀随机点（中心 + 半长），同 0x01 但加到每 tick 位移。",
+   "en": "vel += uniform random point in a box (center + half size); same layout as 0x01.",
+   "ru": ""
+  },
+  "0x06": {
+   "roles": [
+    "origin.x",
+    "origin.y",
+    "origin.z",
+    "speed",
+    "speed.spread"
+   ],
+   "writes": [
+    "vel"
+   ],
+   "zh": "速度 += normalize(粒子位置 − arg0..2) × (arg3 ± arg4)：从该点向外发散的径向速度。",
+   "en": "vel += normalize(pos - arg0..2) * (arg3 +/- arg4): radial speed away from that point.",
+   "ru": ""
+  },
+  "0x07": {
+   "roles": [
+    "angle",
+    "angle.spread"
+   ],
+   "writes": [
+    "rot"
+   ],
+   "zh": "旋转角 += (arg0 ± arg1)，单位 π/32768 rad；方向由 flags.bit1 决定（0x11 随机置位）。",
+   "en": "rot += (arg0 +/- arg1) in pi/32768 rad units; sign taken from flags.bit1 (set by 0x11).",
+   "ru": ""
+  },
+  "0x08": {
+   "roles": [
+    "rgba.from.r",
+    "rgba.from.g",
+    "rgba.from.b",
+    "rgba.from.a",
+    "rgba.spread.r",
+    "rgba.spread.g",
+    "rgba.spread.b",
+    "rgba.spread.a"
+   ],
+   "writes": [
+    "rgba"
+   ],
+   "zh": "RGBA = 前 4 个数（基色，A 在第 4 位）± 后 4 个数（每通道散布）。",
+   "en": "RGBA = first 4 values (base, A is 4th) +/- last 4 values (per-channel spread).",
+   "ru": ""
+  },
+  "0x09": {
+   "roles": [
+    "offset.x",
+    "offset.y",
+    "offset.z",
+    "alpha.amp",
+    "alpha.base"
+   ],
+   "writes": [
+    "alpha"
+   ],
+   "zh": "A = perlin(粒子位置×effect+6384 + t×effect+6400 + arg0..2) × arg3 + arg4。（本 id 全语料未出现）",
+   "en": "A = perlin(pos*scale + t*speed + arg0..2) * arg3 + arg4. (id unseen in corpus)",
+   "ru": ""
+  },
+  "0x0A": {
+   "roles": [
+    "lifetime",
+    "lifetime.spread"
+   ],
+   "writes": [
+    "maxage"
+   ],
+   "zh": "寿命（tick）= (arg0 ± arg1)，下限 1；写 u16 +14。",
+   "en": "lifetime in ticks = (arg0 +/- arg1), clamped to >= 1; written to u16 +14.",
+   "ru": ""
+  },
+  "0x0B": {
+   "roles": [
+    "delay",
+    "delay.spread"
+   ],
+   "writes": [
+    "age"
+   ],
+   "zh": "初始年龄（tick）= (arg0 ± arg1)；写 u16 +12，用于让粒子出生即处于生命周期中段。",
+   "en": "initial age in ticks = (arg0 +/- arg1); written to u16 +12.",
+   "ru": ""
+  },
+  "0x0C": {
+   "roles": [],
+   "writes": [
+    "pos",
+    "flags"
+   ],
+   "zh": "位置清零，并清 flags.bit2（附着位）。",
+   "en": "zero the position and clear flags.bit2 (attached bit).",
+   "ru": ""
+  },
+  "0x0D": {
+   "roles": [],
+   "writes": [
+    "vel"
+   ],
+   "zh": "速度（每 tick 位移 +16/20/24）清零。",
+   "en": "zero the velocity (per-tick displacement at +16/20/24).",
+   "ru": ""
+  },
+  "0x0E": {
+   "roles": [],
+   "writes": [
+    "rot"
+   ],
+   "zh": "旋转角（u16 +30）清零。",
+   "en": "zero the rotation (u16 at +30).",
+   "ru": ""
+  },
+  "0x0F": {
+   "roles": [
+    "speed.normal"
+   ],
+   "writes": [
+    "pos",
+    "vel",
+    "flags"
+   ],
+   "zh": "位置设成网格面内按三角形面积加权的随机点；速度 += 该面法线 × arg0；清附着位。",
+   "en": "place pos at an area-weighted random point on a mesh face; vel += face normal * arg0; clear attached bit.",
+   "ru": ""
+  },
+  "0x10": {
+   "roles": [],
+   "writes": [
+    "pos"
+   ],
+   "zh": "位置 += 网格包围盒中心 (min+max)/2。（本 id 全语料未出现）",
+   "en": "pos += mesh bounding box center (min+max)/2. (id unseen in corpus)",
+   "ru": ""
+  },
+  "0x11": {
+   "roles": [],
+   "writes": [
+    "flags"
+   ],
+   "zh": "flags.bit1 = 2 × rand()%2：随机决定之后旋转类 updater 的正负方向。",
+   "en": "flags.bit1 = 2 * rand()%2: randomises the rotation direction used by rotation updaters.",
+   "ru": ""
+  },
+  "0x13": {
+   "roles": [
+    "link.a",
+    "link.b"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "位置 += (粒子+48 链接的邻居 − 自己) × arg0 + (粒子+50 链接的邻居 − 自己) × arg1：链条互相拉扯。",
+   "en": "pos += (neighbour at particle+48 - self) * arg0 + (neighbour at particle+50 - self) * arg1.",
+   "ru": ""
+  },
+  "0x14": {
+   "roles": [
+    "freq",
+    "amp.x",
+    "amp.y",
+    "amp.z"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "位置 += (arg1,arg2,arg3) × sin(age × arg0)：正弦摆动，arg0 是每 tick 的角频率。",
+   "en": "pos += (arg1,arg2,arg3) * sin(age * arg0): sinusoidal sway, arg0 = per-tick angular frequency.",
+   "ru": ""
+  },
+  "0x15": {
+   "roles": [
+    "clamp.min.x",
+    "clamp.min.y",
+    "clamp.min.z",
+    "clamp.max.x",
+    "clamp.max.y",
+    "clamp.max.z"
+   ],
+   "writes": [
+    "vel"
+   ],
+   "zh": "速度每个分量 clamp 到 [前 3 个数, 后 3 个数]（下限/上限各分量独立）。",
+   "en": "per-component clamp of velocity into [first 3 values, last 3 values].",
+   "ru": ""
+  },
+  "0x16": {
+   "roles": [
+    "pivot.x",
+    "pivot.y",
+    "pivot.z",
+    "yaw",
+    "pitch",
+    "roll"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "绕轴心 arg0..2 施加 D3DX yaw/pitch/roll（arg3,arg4,arg5，单位 rad/ tick）旋转：pos = R·(pos − pivot) + pivot。",
+   "en": "rotate about pivot arg0..2 by D3DX yaw/pitch/roll (arg3..5, rad per tick): pos = R·(pos - pivot) + pivot.",
+   "ru": ""
+  },
+  "0x17": {
+   "roles": [
+    "size.delta",
+    "age.from",
+    "age.to"
+   ],
+   "writes": [
+    "size",
+    "size2"
+   ],
+   "zh": "年龄在 [arg1,arg2] 内时每 tick 尺寸 += arg0 × 512（主轴 +28 与副轴 +54 同步）。",
+   "en": "while age in [arg1,arg2]: size (+28 and +54) += arg0 * 512 per tick.",
+   "ru": ""
+  },
+  "0x18": {
+   "roles": [
+    "center.x",
+    "center.y",
+    "center.z",
+    "half.x",
+    "half.y",
+    "half.z",
+    "age.from",
+    "age.to"
+   ],
+   "writes": [
+    "vel"
+   ],
+   "zh": "年龄在 [arg6,arg7] 内时，速度 += 盒（中心 arg0..2、半长 arg3..5）内均匀随机点。",
+   "en": "while age in [arg6,arg7]: vel += uniform random point in a box (center arg0..2, half arg3..5).",
+   "ru": ""
+  },
+  "0x19": {
+   "roles": [
+    "rot.speed",
+    "age.from",
+    "age.to"
+   ],
+   "writes": [
+    "rot"
+   ],
+   "zh": "年龄在 [arg1,arg2] 内时每 tick 旋转 += arg0（rad/tick，按 flags.bit1 定号）。",
+   "en": "while age in [arg1,arg2]: rot += arg0 (rad per tick, signed by flags.bit1).",
+   "ru": ""
+  },
+  "0x1A": {
+   "roles": [
+    "rgba.delta.r",
+    "rgba.delta.g",
+    "rgba.delta.b",
+    "rgba.delta.a",
+    "age.from",
+    "age.to"
+   ],
+   "writes": [
+    "rgba"
+   ],
+   "zh": "年龄在 [arg4,arg5] 内时每 tick RGBA += arg0..3（常用来淡出：A 取负值）。",
+   "en": "while age in [arg4,arg5]: RGBA += arg0..3 per tick (negative A is a common fade-out).",
+   "ru": ""
+  },
+  "0x1B": {
+   "roles": [
+    "offset.x",
+    "offset.y",
+    "offset.z",
+    "alpha.amp",
+    "alpha.base"
+   ],
+   "writes": [
+    "alpha"
+   ],
+   "zh": "与 0x09 同公式：A = perlin(pos×scale + t×speed + arg0..2) × arg3 + arg4（两实现写法略异）。（本 id 全语料未出现）",
+   "en": "same formula as 0x09: A = perlin(pos*scale + t*speed + arg0..2) * arg3 + arg4. (id unseen in corpus)",
+   "ru": ""
+  },
+  "0x1C": {
+   "roles": [
+    "probability",
+    "age.from",
+    "age.to",
+    "name"
+   ],
+   "writes": [
+    "spawn"
+   ],
+   "zh": "年龄在 [arg1,arg2] 内时，以 arg0（0..1）概率生成 arg3 指定的效果。",
+   "en": "while age in [arg1,arg2]: spawn the effect named arg3 with probability arg0 (0..1).",
+   "ru": ""
+  },
+  "0x1D": {
+   "roles": [
+    "height",
+    "name"
+   ],
+   "writes": [
+    "spawn"
+   ],
+   "zh": "当 粒子y ≤ arg0 时生成 arg1 指定的效果（贴地生成）。",
+   "en": "when particle y <= arg0: spawn the effect named arg1 (ground spawn).",
+   "ru": ""
+  },
+  "0x1E": {
+   "roles": [
+    "height"
+   ],
+   "writes": [
+    "kill"
+   ],
+   "zh": "当 粒子y < arg0 时杀死该粒子（落到地面以下即消失）。（本 id 全语料未出现）",
+   "en": "when particle y < arg0: kill the particle. (id unseen in corpus)",
+   "ru": ""
+  },
+  "0x1F": {
+   "roles": [
+    "offset.x",
+    "offset.y",
+    "offset.z",
+    "wrap.x",
+    "wrap.y",
+    "wrap.z"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "周期平铺：pos = frac(pos/wrap)×wrap − wrap×sign(pos) + offset（原代码 z 轴除数用 wrap.x，见 §11.4 备注）。（本 id 全语料未出现）",
+   "en": "periodic tiling: pos = frac(pos/wrap)*wrap - wrap*sign(pos) + offset (z uses wrap.x as divisor in the original code). (id unseen in corpus)",
+   "ru": ""
+  },
+  "0x20": {
+   "roles": [
+    "unknown",
+    "unknown",
+    "unknown",
+    "unknown",
+    "unknown",
+    "unknown",
+    "unknown",
+    "unknown",
+    "unknown",
+    "unknown",
+    "name"
+   ],
+   "writes": [
+    "decal"
+   ],
+   "zh": "建/更新贴花。8 float + 2 int + 1 字符串，逐项语义未定（与粒子字段和贴花对象 vtable 高度耦合）；本 id 全语料未出现。",
+   "en": "creates/updates a decal. 8 floats + 2 ints + 1 string; per-argument meaning undetermined; id unseen in corpus.",
+   "ru": ""
+  },
+  "0x21": {
+   "roles": [
+    "speed.delta",
+    "count.threshold"
+   ],
+   "writes": [
+    "vel"
+   ],
+   "zh": "|v| ≤ arg0 → 速度清零；否则 v ×= |v|/(|v|−arg0)。另：arg1>0 且 effect+600 ≥ arg1 时也清零。",
+   "en": "if |v| <= arg0 then v = 0 else v *= |v|/(|v|-arg0). Also v = 0 when arg1 > 0 and effect+600 >= arg1.",
+   "ru": ""
+  },
+  "0x22": {
+   "roles": [
+    "pos0.x",
+    "pos0.y",
+    "pos0.z",
+    "pos.spread.x",
+    "pos.spread.y",
+    "pos.spread.z"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "沿基线插值：第一个粒子（+50==0x4001）用 arg0..2 在全局变量里建起点与基向量，其余粒子按全局计数器沿基线步进并加 arg3..5 的每轴散布。",
+   "en": "line interpolation: the first particle (+50==0x4001) stores origin/basis from arg0..2 into globals; the rest advance along the basis by a global counter plus arg3..5 per-axis spread.",
+   "ru": ""
+  },
+  "0x23": {
+   "roles": [
+    "count.threshold"
+   ],
+   "writes": [
+    "kill"
+   ],
+   "zh": "arg0 ≠ 0 且 effect+600 ≥ arg0 时杀死该粒子（不是 maxage，见 §11.4 更正）；本 id 全语料未出现。",
+   "en": "kills the particle when arg0 != 0 and effect+600 >= arg0 (not maxage); id unseen in corpus.",
+   "ru": ""
+  },
+  "0x24": {
+   "roles": [
+    "jitter.x",
+    "jitter.y",
+    "jitter.z",
+    "interval"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "全局计数器 flt_1B97BC0 ≥ arg3 时：pos += (rand±arg0, rand±arg1, rand±arg2)，计数器清零（节奏是全 effect 共享的）。",
+   "en": "when the global counter flt_1B97BC0 >= arg3: pos += (rand+/-arg0, rand+/-arg1, rand+/-arg2) and reset the counter (cadence is global).",
+   "ru": ""
+  },
+  "0x25": {
+   "roles": [
+    "offset.x",
+    "offset.y",
+    "offset.z"
+   ],
+   "writes": [
+    "pos"
+   ],
+   "zh": "位置每分量 += 2 × perlin(pos×scale + t×speed + arg0..2) × arg[同轴]：同一组数既是噪声相位也是幅度。",
+   "en": "per-axis pos += 2 * perlin(pos*scale + t*speed + arg0..2) * arg[axis]: the same values serve as phase offset and amplitude.",
+   "ru": ""
+  },
+  "0x26": {
+   "roles": [
+    "normal.x",
+    "normal.y",
+    "normal.z"
+   ],
+   "writes": [
+    "vel",
+    "pos"
+   ],
+   "zh": "碰撞时按法线 arg0..2 做镜面反射 vel −= 2(vel·n)n，并把位置移到碰撞点。本 id 全语料未出现。",
+   "en": "on collision: mirror the velocity about normal arg0..2 (vel -= 2(vel.n)n) and move to the collision point. id unseen in corpus.",
+   "ru": ""
+  },
+  "0x27": {
+   "roles": [],
+   "writes": [
+    "spawn"
+   ],
+   "zh": "碰撞时在碰撞点生成一个新粒子（效果由 引擎内部例程 取到）。本 id 全语料未出现。",
+   "en": "on collision: spawn a new particle at the collision point. id unseen in corpus.",
+   "ru": ""
+  },
+  "0x28": {
+   "roles": [],
+   "writes": [
+    "spawn"
+   ],
+   "zh": "碰撞时在碰撞点复制本粒子（引擎碰撞处理）。本 id 全语料未出现。",
+   "en": "on collision: spawn a copy of this particle at the collision point (engine collision handling). id unseen in corpus.",
+   "ru": ""
+  },
+  "0x29": {
+   "roles": [],
+   "writes": [
+    "spawn"
+   ],
+   "zh": "碰撞时生成一个速度被反射的新粒子；反射法线取自 obj+16..24，而本 id 没有 .pt 参数（该字段不被 parser 写）。本 id 全语料未出现。",
+   "en": "on collision: spawn a particle whose velocity is reflected about obj+16..24, which no .pt argument writes for this id. id unseen in corpus.",
+   "ru": ""
+  },
+  "0x2A": {
+   "roles": [],
+   "writes": [
+    "kill"
+   ],
+   "zh": "碰撞时杀死该粒子。本 id 全语料未出现。",
+   "en": "on collision: kill the particle. id unseen in corpus.",
+   "ru": ""
+  },
+  "0x2B": {
+   "roles": [
+    "vertex.index"
+   ],
+   "writes": [
+    "pos",
+    "flags"
+   ],
+   "zh": "位置 += 网格第 arg0 号顶点的位置，并置附着位（flags.bit2）。arg0 是裸 int 下标。",
+   "en": "pos += position of mesh vertex #arg0 and set the attached bit (flags.bit2). arg0 is a raw int index.",
+   "ru": ""
+  },
+  "0x2C": {
+   "roles": [
+    "frame.from",
+    "frame.to"
+   ],
+   "writes": [
+    "frame"
+   ],
+   "zh": "当前帧 = arg0 + rand()%(arg1+1−arg0)；若 arg0==arg1 则把对象的 arg1 改成 arg1+1。",
+   "en": "current frame = arg0 + rand()%(arg1+1-arg0); if arg0 == arg1 the object's arg1 is bumped by 1.",
+   "ru": ""
+  },
+  "0x2D": {
+   "roles": [
+    "frame.step",
+    "age.from",
+    "age.to"
+   ],
+   "writes": [
+    "frame"
+   ],
+   "zh": "年龄在 [arg1,arg2] 内、且 age % (arg0+1) == 0 时帧号 +1，按 (owner+96)² 取模。",
+   "en": "while age in [arg1,arg2] and age % (arg0+1) == 0: frame += 1, wrapped modulo (owner+96)^2.",
+   "ru": ""
+  },
+  "0x2E": {
+   "roles": [
+    "frame.from",
+    "frame.to",
+    "frame.at"
+   ],
+   "writes": [
+    "frame"
+   ],
+   "zh": "当 age == arg2 时，帧号 = arg0 + rand()%(arg1−arg0)。",
+   "en": "when age == arg2: frame = arg0 + rand()%(arg1-arg0).",
+   "ru": ""
+  },
+  "0x2F": {
+   "roles": [
+    "age.from",
+    "age.to",
+    "name"
+   ],
+   "writes": [
+    "spawn"
+   ],
+   "zh": "年龄在 [arg0,arg1] 内时，把计时器 += 目标对象+148，并调用 引擎生成例程 生成 arg2 指定的效果。",
+   "en": "while age in [arg0,arg1]: timer += target+148 and call the engine spawn routine to spawn the effect named arg2.",
+   "ru": ""
+  },
+  "0x30": {
+   "roles": [
+    "name"
+   ],
+   "writes": [
+    "spawn"
+   ],
+   "zh": "当 effect+600 > owner+156 时，把计时器 += 目标+148 并调用 引擎生成例程 生成 arg0 指定的效果。本 id 全语料未出现。",
+   "en": "when effect+600 > owner+156: timer += target+148 and call the engine spawn routine to spawn the effect named arg0. id unseen in corpus.",
+   "ru": ""
+  },
+  "0x31": {
+   "roles": [
+    "vertex.index",
+    "speed.normal"
+   ],
+   "writes": [
+    "pos",
+    "vel",
+    "flags"
+   ],
+   "zh": "位置 += 网格第 arg0 号顶点；速度 += 该顶点法线 × arg1；置附着位。本 id 全语料未出现。",
+   "en": "pos += mesh vertex #arg0; vel += that vertex's normal * arg1; set the attached bit. id unseen in corpus.",
+   "ru": ""
+  },
+  "0x32": {
+   "roles": [
+    "age.from",
+    "age.to",
+    "alpha.from",
+    "alpha.to"
+   ],
+   "writes": [
+    "alpha"
+   ],
+   "zh": "年龄在 [arg0,arg1] 内时，A = arg2 + rand()×(arg3−arg2)。",
+   "en": "while age in [arg0,arg1]: A = arg2 + rand()*(arg3-arg2).",
+   "ru": ""
+  },
+  "0x33": {
+   "roles": [
+    "size",
+    "size.spread",
+    "size2",
+    "size2.spread"
+   ],
+   "writes": [
+    "size",
+    "size2"
+   ],
+   "zh": "主轴尺寸 = (arg0 ± arg1)×512（+28）；副轴尺寸 = (arg2 ± arg3)×512（+54）。",
+   "en": "main size (+28) = (arg0 +/- arg1)*512; secondary size (+54) = (arg2 +/- arg3)*512.",
+   "ru": ""
+  },
+  "0x34": {
+   "roles": [
+    "size.delta",
+    "size2.delta",
+    "age.from",
+    "age.to",
+    "age2.from",
+    "age2.to"
+   ],
+   "writes": [
+    "size",
+    "size2"
+   ],
+   "zh": "年龄在 [arg2,arg3] 内时主轴尺寸 += arg0×512；在 [arg4,arg5] 内时副轴尺寸 += arg1×512。",
+   "en": "while age in [arg2,arg3]: main size += arg0*512; while age in [arg4,arg5]: secondary size += arg1*512.",
+   "ru": ""
+  }
+ }
+}
