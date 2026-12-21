@@ -25,13 +25,13 @@ class Matrix4:
     @staticmethod
     def from_list(flat):
         """FBX BindPose stores: [R | 0; T | 1] row-major (T at last row).
-        Rearrange to D3D row-major: move T from [12,13,14] to column 3 = [3,7,11]
-        (move projective column [3,7,11] to last row [12,13,14]).
-        Rotation stays as R_rows at [0,1,2], [4,5,6], [8,9,10].
-        This matches rotate_curse.md convention (R_rows + T at [3,7,11])."""
+ Rearrange to D3D row-major: move T from [12,13,14] to column 3 = [3,7,11]
+ (move projective column [3,7,11] to last row [12,13,14]).
+ Rotation stays as R_rows at [0,1,2], [4,5,6], [8,9,10].
+ This matches convention (R_rows + T at [3,7,11])."""
         arr = list(flat)
         # flat layout: [R_00,R_01,R_02,0, R_10,R_11,R_12,0, R_20,R_21,R_22,0, T_x,T_y,T_z,1]
-        # goal:         [R_00,R_01,R_02,Tx, R_10,R_11,R_12,Ty, R_20,R_21,R_22,Tz, 0,0,0,1]
+        # goal: [R_00,R_01,R_02,Tx, R_10,R_11,R_12,Ty, R_20,R_21,R_22,Tz, 0,0,0,1]
         result = arr[:3] + [arr[12]] + arr[4:7] + [arr[13]] + arr[8:11] + [arr[14]] + [0, 0, 0, 1]
         return Matrix4(result)
 

@@ -1,0 +1,13 @@
+# FBX -> BMA/BSA -- runtime dependencies
+#
+# Install:  python -m pip install -r requirements.txt
+#
+# Third-party packages used by the converter modules in lib/:
+#   - numpy  : mesh/skin math, DDS synthesis
+#   - pillow : reads embedded PNG textures and resizes them for the
+#              generated specular mask (only needed for that path)
+# Everything else is the Python standard library (tkinter, struct, json,
+# base64, io, math, os, sys, threading, argparse).
+
+numpy>=2.2,<3
+pillow>=10,<13

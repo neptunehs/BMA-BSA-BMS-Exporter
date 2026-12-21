@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """
-FBX -> CMS Converter - generate KB:CW .cms collision meshes from FBX.
+FBX → CMS Converter - generate KB:CW.cms collision meshes from FBX.
 
 Collision objects are Model nodes whose name starts with ``collision_``
-(case-insensitive).  Each such object's geometry is transformed by the
-Model's full world matrix, its AABB becomes one box part (cap 7).  When the
+(case-insensitive). Each such object's geometry is transformed by the
+Model's full world matrix, its AABB becomes one box part (cap 7). When the
 FBX has NO collision_ objects, a single whole-model AABB box is emitted
 (fallback).
 
 AABBs are computed in the SAME game space as the BMA pipeline
-(``build_obj_data``): Ry180 ``(-x, y, -z)`` + ``/game_scale``.
+(``build_obj_data``): S ``(x, y, -z)`` + ``÷game_scale`` (2026-09-28).
 
 Usage:
-    python fbx_to_cms.py input.fbx [output.cms] [options]
+ python fbx_to_cms.py input.fbx [output.cms] [options]
 
 Options:
-    --game-scale N    Game scale divisor (default 75 = FBX cm to game units).
-    --output PATH     Output .cms path (default: collision_<model_base>.cms
-                      next to the input, matching the BMA naming convention).
+ --game-scale N Game scale divisor (default 75 = FBX cm to game units).
+ --output PATH Output.cms path (default: collision_<model_base>.cms
+ next to the input, matching the BMA naming convention).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ import os
 import sys
 from typing import Dict, List, Optional, Tuple
 
-# Add this directory to path so we can import cms_writer + fbx_reader
+# Add to path so we can import cms_writer + fbx_reader
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
@@ -53,9 +53,9 @@ AABB = Tuple[Tuple[float, float, float], Tuple[float, float, float]]
 def _model_name_of(obj) -> str:
     """Pure Model name from a Model node.
 
-    Binary FBX stores props[1] as ``"name\x00\x01Model"`` (handled by
-    ``_bone_name_of``); ASCII FBX stores ``"Model::name"`` (strip the prefix).
-    """
+ Binary FBX stores props[1] as ``"name\x00\x01Model"`` (handled by
+ ``_bone_name_of``); ASCII FBX stores ``"Model::name"`` (strip the prefix).
+ """
     name = _bone_name_of(obj)
     if name.startswith("Model::"):
         name = name[len("Model::"):]
@@ -76,7 +76,7 @@ def _geometry_vertices(interp: FBXInterpreter, geom_uid: int) -> List[Tuple[floa
 
 
 def _model_parent_map(interp: FBXInterpreter) -> Dict[int, int]:
-    """Model uid -> parent Model uid (OO connections: src=child, dst=parent)."""
+    """Model uid → parent Model uid (OO connections: src=child, dst=parent)."""
     parents: Dict[int, int] = {}
     for ctype, src, dst, prop in interp._connections:
         if ctype != "OO":
@@ -93,9 +93,9 @@ def _model_world_matrix(interp: FBXInterpreter, uid: int,
                         cache: Dict[int, List[float]]) -> List[float]:
     """World matrix (row-major 16, T at [3,7,11]) for a Model node.
 
-    Composition mirrors the interpreter's node_to_world used for bones
-    (world = parent_world x local).
-    """
+ Composition mirrors the interpreter's node_to_world used for bones
+ (world = parent_world × local, ufbxi_get_transform port).
+ """
     if uid in cache:
         return cache[uid]
     obj = interp._objects.get(uid)
@@ -115,7 +115,7 @@ def _model_world_matrix(interp: FBXInterpreter, uid: int,
 
 
 def _transform_point(m: List[float], p: Tuple[float, float, float]) -> Tuple[float, float, float]:
-    """Row-major 16 (T at [3,7,11]) x point (column-vector convention)."""
+    """Row-major 16 (T at [3,7,11]) × point (column-vector convention)."""
     x, y, z = p
     return (
         m[0] * x + m[1] * y + m[2] * z + m[3],
@@ -135,14 +135,15 @@ def _points_aabb(points: List[Tuple[float, float, float]]) -> Optional[AABB]:
 
 def _aabb_to_game_space(box: AABB, game_scale: float) -> AABB:
     """Transform an FBX-space AABB into game space (build_obj_data convention):
-    Ry180 (-x, y, -z) + /game_scale.  Apply to all 8 corners and re-AABB."""
+ S = diag(1,1,-1) mirror (x, y, -z) + ÷game_scale (2026-09-28 RH→LH).
+ Apply to all 8 corners and re-AABB."""
     (x0, y0, z0), (x1, y1, z1) = box
     corners = [
         (x0, y0, z0), (x0, y0, z1), (x0, y1, z0), (x0, y1, z1),
         (x1, y0, z0), (x1, y0, z1), (x1, y1, z0), (x1, y1, z1),
     ]
     gs = game_scale if game_scale else 1.0
-    transformed = [(-cx / gs, cy / gs, -cz / gs) for cx, cy, cz in corners]
+    transformed = [(cx / gs, cy / gs, -cz / gs) for cx, cy, cz in corners]
     return _points_aabb(transformed)  # type: ignore[return-value]
 
 
@@ -152,11 +153,11 @@ def _aabb_to_game_space(box: AABB, game_scale: float) -> AABB:
 def _collect_collision_objects(interp: FBXInterpreter) -> List[Dict]:
     """Find collision_ Model nodes and their connected Geometry uids.
 
-    FBX connection graph: ``OO src=Geometry dst=Model`` (Geometry is the
-    child, Model is the parent).  Model name at props[1]
-    (``"collision_x\x00\x01Model"``, cleaned by _bone_name_of).
-    """
-    # Geometry uid -> owning Model uid
+ FBX connection graph: ``OO src=Geometry dst=Model`` (Geometry is the
+ child, Model is the parent). Model name at props[1]
+ (``"collision_x\x00\x01Model"``, cleaned by _bone_name_of).
+ """
+    # Geometry uid → owning Model uid
     geom_to_model: Dict[int, int] = {}
     for ctype, src, dst, prop in interp._connections:
         if ctype != "OO":
@@ -185,10 +186,10 @@ def _collect_collision_objects(interp: FBXInterpreter) -> List[Dict]:
 def _whole_model_aabb(interp: FBXInterpreter) -> Optional[AABB]:
     """Whole-model AABB in FBX local space (extract_mesh merged positions).
 
-    Mirrors build_obj_data: the BMA pipeline uses mesh.positions directly
-    (no per-node world transform), so the fallback box must use the same
-    source.
-    """
+ Mirrors build_obj_data: the BMA pipeline uses mesh.positions directly
+ (no per-node world transform), so the fallback box must use the same
+ source.
+ """
     mesh = interp.extract_mesh()
     return _points_aabb(mesh.positions)
 

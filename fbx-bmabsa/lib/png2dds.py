@@ -16,9 +16,9 @@ def paeth_predictor(a, b, c):
 def read_png_bytes(data):
     """Decode PNG from in-memory bytes, return (width, height, bytes BGRA, top-down).
 
-    Shared core for ``read_png`` (file path) and embedded-texture extraction
-    (FBX ``Video``/``Texture`` ``Content`` child, which holds PNG bytes).
-    """
+ Shared core for ``read_png`` (file path) and embedded-texture extraction
+ (FBX ``Video``/``Texture`` ``Content`` child, which holds PNG bytes).
+ """
     f = io.BytesIO(data)
     sig = f.read(8)
     if sig != b'\x89PNG\r\n\x1a\n':

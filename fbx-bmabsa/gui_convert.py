@@ -5,9 +5,13 @@ FBX → BMA/BSA 转换 GUI（GUI 1）。
 选择一个作为 BMA 的 FBX + 多选作为 BSA 的 FBX，各自可改名（默认 FBX 文件名），
 选一次输出文件夹，BMA 与全部 BSA 一起存进去。
 
-转换用 subprocess 调 gui/ 内的 fbx_to_bma.py / fbx_to_bsa.py（独立进程），
+转换用 subprocess 调 lib/ 内的 fbx_to_bma.py / fbx_to_bsa.py（独立进程），
 捕获 stdout/stderr 显示错误。输出重名直接覆盖不提示。
 转换在后台线程执行，完成后回主线程更新状态。
+
+高级选项：模型朝上轴、材质回退/合并、身体分区开关、自动缩放（用参考 BMA
+的头高代替手填 game-scale）、地面对齐，以及 bma-viewer 导出的 graft JSON
+部件嫁接（可指定部件来源 BMA、挂载骨骼和 XYZ 微调）。
 
 界面三语（中文 / English / Русский）：顶部语言下拉框切换即时生效；
 日志区历史文本不重译，只影响切换后的新输出。
@@ -21,12 +25,22 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-# 允许从 gui/ 目录直接运行
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# ---- lib/ bootstrap (gui toolset layout convention) ------------------
+# Self-contained by construction: every support module ships inside lib/
+# next to this file. A missing lib/ is a broken release, so it fails loudly
+# instead of silently importing a same-named module from somewhere else.
+TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+LIB_DIR = os.path.join(TOOL_DIR, "lib")
+if os.path.isdir(LIB_DIR):
+    sys.path.insert(0, LIB_DIR)
+else:
+    raise SystemExit(
+        "lib/ must sit next to %s (self-contained release layout)"
+        % os.path.basename(os.path.abspath(__file__)))
 
 from i18n import L, LANGUAGE_NAMES, LANGUAGES, apply_font, lang
 
-GUI_DIR = os.path.dirname(os.path.abspath(__file__))
+GUI_DIR = LIB_DIR
 
 
 class AnimRow:
@@ -58,13 +72,27 @@ class AnimRow:
 class ConvertApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        root.geometry("760x620")
+        root.geometry("820x900")
         apply_font(root)
 
         self.bma_fbx = tk.StringVar()
         self.out_dir = tk.StringVar()
         self.game_scale = tk.StringVar(value="75")
         self.gen_cms = tk.BooleanVar(value=False)
+        self.up_axis = tk.StringVar(value="auto")
+        self.merge_materials = tk.BooleanVar(value=False)
+        self.no_partition = tk.BooleanVar(value=False)
+        self.pbr_policy = tk.StringVar(value="auto")
+        self.two_sided = tk.StringVar(value="auto")
+        self.auto_scale = tk.StringVar(value="")
+        self.auto_scale_factor = tk.StringVar(value="1.0")
+        self.ground_y = tk.StringVar(value="")
+        self.graft_json = tk.StringVar(value="")
+        self.part_bma = tk.StringVar(value="")
+        self.attach_bone = tk.StringVar(value="")
+        self.part_offset = [tk.StringVar(value="0") for _ in range(3)]
+        self.part_rotate = [tk.StringVar(value="0") for _ in range(3)]
+        self.allow_no_part = tk.BooleanVar(value=False)
         self.anim_rows: list[AnimRow] = []
         self._anim_row_idx = 0
         self._busy = False
@@ -156,6 +184,175 @@ class ConvertApp:
                                            variable=self.gen_cms)
         self.chk_gen_cms.grid(row=row, column=1, sticky="w", padx=2, pady=2)
 
+        # ── 高级选项 ───────────────────────────────────────────────
+        row += 1
+        self.adv_frame = ttk.LabelFrame(main, text=L("frame_advanced"), padding=4)
+        self.adv_frame.grid(row=row, column=0, columnspan=3, sticky="we",
+                            padx=4, pady=4)
+        self.adv_frame.columnconfigure(1, weight=1)
+
+        r = 0
+        self.lbl_up_axis = ttk.Label(self.adv_frame, text=L("lbl_up_axis"))
+        self.lbl_up_axis.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        self.up_axis_combo = ttk.Combobox(
+            self.adv_frame, state="readonly", width=10,
+            values=["auto", "x", "y", "z"])
+        self.up_axis_combo.current(0)
+        self.up_axis_combo.grid(row=r, column=1, sticky="w", padx=2)
+        self.up_axis_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self.up_axis.set(self.up_axis_combo.get()))
+        self.hint_up_axis = ttk.Label(self.adv_frame, text=L("hint_up_axis"),
+                                      foreground="gray")
+        self.hint_up_axis.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.chk_merge_materials = ttk.Checkbutton(
+            self.adv_frame, text=L("chk_merge_materials"),
+            variable=self.merge_materials)
+        self.chk_merge_materials.grid(row=r, column=1, sticky="w", padx=2)
+
+        r += 1
+        self.chk_no_partition = ttk.Checkbutton(
+            self.adv_frame, text=L("chk_no_partition"),
+            variable=self.no_partition)
+        self.chk_no_partition.grid(row=r, column=1, sticky="w", padx=2)
+        self.hint_no_partition = ttk.Label(self.adv_frame,
+                                           text=L("hint_no_partition"),
+                                           foreground="gray")
+        self.hint_no_partition.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_pbr_policy = ttk.Label(self.adv_frame, text=L("lbl_pbr_policy"))
+        self.lbl_pbr_policy.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        self.pbr_policy_combo = ttk.Combobox(
+            self.adv_frame, state="readonly", width=10,
+            values=["auto", "normal", "spec", "diffuse"])
+        self.pbr_policy_combo.current(0)
+        self.pbr_policy_combo.grid(row=r, column=1, sticky="w", padx=2)
+        self.pbr_policy_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self.pbr_policy.set(self.pbr_policy_combo.get()))
+        self.hint_pbr_policy = ttk.Label(self.adv_frame,
+                                         text=L("hint_pbr_policy"),
+                                         foreground="gray")
+        self.hint_pbr_policy.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_two_sided = ttk.Label(self.adv_frame, text=L("lbl_two_sided"))
+        self.lbl_two_sided.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        self.two_sided_combo = ttk.Combobox(
+            self.adv_frame, state="readonly", width=10,
+            values=["auto", "on", "off"])
+        self.two_sided_combo.current(0)
+        self.two_sided_combo.grid(row=r, column=1, sticky="w", padx=2)
+        self.two_sided_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self.two_sided.set(self.two_sided_combo.get()))
+        self.hint_two_sided = ttk.Label(self.adv_frame,
+                                        text=L("hint_two_sided"),
+                                        foreground="gray")
+        self.hint_two_sided.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_auto_scale = ttk.Label(self.adv_frame, text=L("lbl_auto_scale"))
+        self.lbl_auto_scale.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(self.adv_frame, textvariable=self.auto_scale).grid(
+            row=r, column=1, sticky="we", padx=2)
+        self.btn_auto_scale = ttk.Button(
+            self.adv_frame, text=L("btn_browse"), width=8,
+            command=self._pick_auto_scale)
+        self.btn_auto_scale.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_auto_scale_factor = ttk.Label(
+            self.adv_frame, text=L("lbl_auto_scale_factor"))
+        self.lbl_auto_scale_factor.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(self.adv_frame, textvariable=self.auto_scale_factor,
+                  width=10).grid(row=r, column=1, sticky="w", padx=2)
+        self.hint_auto_scale = ttk.Label(self.adv_frame,
+                                         text=L("hint_auto_scale"),
+                                         foreground="gray")
+        self.hint_auto_scale.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_ground_y = ttk.Label(self.adv_frame, text=L("lbl_ground_y"))
+        self.lbl_ground_y.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(self.adv_frame, textvariable=self.ground_y, width=10).grid(
+            row=r, column=1, sticky="w", padx=2)
+        self.hint_ground_y = ttk.Label(self.adv_frame, text=L("hint_ground_y"),
+                                       foreground="gray")
+        self.hint_ground_y.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.graft_frame = ttk.LabelFrame(self.adv_frame, text=L("frame_graft"),
+                                          padding=4)
+        self.graft_frame.grid(row=r, column=0, columnspan=3, sticky="we",
+                              padx=2, pady=4)
+        self.graft_frame.columnconfigure(1, weight=1)
+
+        g = 0
+        self.lbl_graft_json = ttk.Label(self.graft_frame,
+                                        text=L("lbl_graft_json"))
+        self.lbl_graft_json.grid(row=g, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(self.graft_frame, textvariable=self.graft_json).grid(
+            row=g, column=1, sticky="we", padx=2)
+        self.btn_graft_json = ttk.Button(
+            self.graft_frame, text=L("btn_browse"), width=8,
+            command=self._pick_graft_json)
+        self.btn_graft_json.grid(row=g, column=2, sticky="w", padx=2)
+
+        g += 1
+        self.lbl_part_bma = ttk.Label(self.graft_frame, text=L("lbl_part_bma"))
+        self.lbl_part_bma.grid(row=g, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(self.graft_frame, textvariable=self.part_bma).grid(
+            row=g, column=1, sticky="we", padx=2)
+        self.btn_part_bma = ttk.Button(
+            self.graft_frame, text=L("btn_browse"), width=8,
+            command=self._pick_part_bma)
+        self.btn_part_bma.grid(row=g, column=2, sticky="w", padx=2)
+
+        g += 1
+        self.lbl_attach_bone = ttk.Label(self.graft_frame,
+                                         text=L("lbl_attach_bone"))
+        self.lbl_attach_bone.grid(row=g, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(self.graft_frame, textvariable=self.attach_bone, width=24).grid(
+            row=g, column=1, sticky="w", padx=2)
+        self.hint_attach_bone = ttk.Label(self.graft_frame,
+                                          text=L("hint_attach_bone"),
+                                          foreground="gray")
+        self.hint_attach_bone.grid(row=g, column=2, sticky="w", padx=2)
+
+        g += 1
+        self.lbl_part_offset = ttk.Label(self.graft_frame,
+                                         text=L("lbl_part_offset"))
+        self.lbl_part_offset.grid(row=g, column=0, sticky="w", padx=4, pady=2)
+        off_row = ttk.Frame(self.graft_frame)
+        off_row.grid(row=g, column=1, sticky="w", padx=2)
+        for i, var in enumerate(self.part_offset):
+            ttk.Entry(off_row, textvariable=var, width=8).pack(side="left", padx=2)
+        self.hint_part_transform = ttk.Label(
+            self.graft_frame, text=L("hint_part_transform"), foreground="gray")
+        self.hint_part_transform.grid(row=g, column=2, sticky="w", padx=2)
+
+        g += 1
+        self.lbl_part_rotate = ttk.Label(self.graft_frame,
+                                         text=L("lbl_part_rotate"))
+        self.lbl_part_rotate.grid(row=g, column=0, sticky="w", padx=4, pady=2)
+        rot_row = ttk.Frame(self.graft_frame)
+        rot_row.grid(row=g, column=1, sticky="w", padx=2)
+        for var in self.part_rotate:
+            ttk.Entry(rot_row, textvariable=var, width=8).pack(side="left", padx=2)
+
+        g += 1
+        self.chk_allow_no_part = ttk.Checkbutton(
+            self.graft_frame, text=L("chk_allow_no_part"),
+            variable=self.allow_no_part)
+        self.chk_allow_no_part.grid(row=g, column=1, sticky="w", padx=2)
+        self.hint_allow_no_part = ttk.Label(
+            self.graft_frame, text=L("hint_allow_no_part"), foreground="gray")
+        self.hint_allow_no_part.grid(row=g, column=2, sticky="w", padx=2)
+
         # 转换按钮 + 状态
         row += 1
         btn_row = ttk.Frame(main)
@@ -191,6 +388,34 @@ class ConvertApp:
         self.lbl_game_scale.configure(text=L("lbl_game_scale"))
         self.hint_game_scale.configure(text=L("hint_game_scale"))
         self.chk_gen_cms.configure(text=L("chk_gen_cms"))
+        self.adv_frame.configure(text=L("frame_advanced"))
+        self.lbl_up_axis.configure(text=L("lbl_up_axis"))
+        self.hint_up_axis.configure(text=L("hint_up_axis"))
+        self.chk_merge_materials.configure(text=L("chk_merge_materials"))
+        self.chk_no_partition.configure(text=L("chk_no_partition"))
+        self.hint_no_partition.configure(text=L("hint_no_partition"))
+        self.lbl_pbr_policy.configure(text=L("lbl_pbr_policy"))
+        self.hint_pbr_policy.configure(text=L("hint_pbr_policy"))
+        self.lbl_two_sided.configure(text=L("lbl_two_sided"))
+        self.hint_two_sided.configure(text=L("hint_two_sided"))
+        self.lbl_auto_scale.configure(text=L("lbl_auto_scale"))
+        self.btn_auto_scale.configure(text=L("btn_browse"))
+        self.lbl_auto_scale_factor.configure(text=L("lbl_auto_scale_factor"))
+        self.hint_auto_scale.configure(text=L("hint_auto_scale"))
+        self.lbl_ground_y.configure(text=L("lbl_ground_y"))
+        self.hint_ground_y.configure(text=L("hint_ground_y"))
+        self.graft_frame.configure(text=L("frame_graft"))
+        self.lbl_graft_json.configure(text=L("lbl_graft_json"))
+        self.btn_graft_json.configure(text=L("btn_browse"))
+        self.lbl_part_bma.configure(text=L("lbl_part_bma"))
+        self.btn_part_bma.configure(text=L("btn_browse"))
+        self.lbl_attach_bone.configure(text=L("lbl_attach_bone"))
+        self.hint_attach_bone.configure(text=L("hint_attach_bone"))
+        self.lbl_part_offset.configure(text=L("lbl_part_offset"))
+        self.lbl_part_rotate.configure(text=L("lbl_part_rotate"))
+        self.hint_part_transform.configure(text=L("hint_part_transform"))
+        self.chk_allow_no_part.configure(text=L("chk_allow_no_part"))
+        self.hint_allow_no_part.configure(text=L("hint_allow_no_part"))
         self.convert_btn.configure(text=L("btn_convert"))
         self.lbl_log.configure(text=L("lbl_log"))
         for r in self.anim_rows:
@@ -247,6 +472,27 @@ class ConvertApp:
         if path:
             self.out_dir.set(path)
 
+    def _pick_auto_scale(self):
+        path = filedialog.askopenfilename(
+            title=L("dlg_auto_ref_title"),
+            filetypes=[(L("ft_bma"), "*.bma"), (L("all_files"), "*.*")])
+        if path:
+            self.auto_scale.set(path)
+
+    def _pick_graft_json(self):
+        path = filedialog.askopenfilename(
+            title=L("dlg_graft_title"),
+            filetypes=[(L("ft_json"), "*.json"), (L("all_files"), "*.*")])
+        if path:
+            self.graft_json.set(path)
+
+    def _pick_part_bma(self):
+        path = filedialog.askopenfilename(
+            title=L("dlg_part_bma_title"),
+            filetypes=[(L("ft_bma"), "*.bma"), (L("all_files"), "*.*")])
+        if path:
+            self.part_bma.set(path)
+
     # ── 日志 ────────────────────────────────────────────────────────
 
     def _log(self, text: str):
@@ -267,11 +513,67 @@ class ConvertApp:
             return
         bma_fbx = self.bma_fbx.get().strip()
         out_dir = self.out_dir.get().strip()
-        try:
-            gs = float(self.game_scale.get().strip())
-        except ValueError:
-            messagebox.showerror(L("input_error"), L("err_gs_nan"))
+
+        auto_scale = self.auto_scale.get().strip()
+        gs = 75.0
+        if not auto_scale:
+            try:
+                gs = float(self.game_scale.get().strip())
+            except ValueError:
+                messagebox.showerror(L("input_error"), L("err_gs_nan"))
+                return
+        if auto_scale and not os.path.isfile(auto_scale):
+            messagebox.showwarning(L("notice"),
+                                   L("warn_auto_ref_not_found", path=auto_scale))
             return
+        try:
+            auto_factor = float(self.auto_scale_factor.get().strip() or "1.0")
+            if auto_factor <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror(L("input_error"), L("err_invalid_float"))
+            return
+        ground_y = None
+        if self.ground_y.get().strip():
+            try:
+                ground_y = float(self.ground_y.get().strip())
+            except ValueError:
+                messagebox.showerror(L("input_error"), L("err_invalid_float"))
+                return
+        part_offset = None
+        part_rotate = None
+        if self.graft_json.get().strip():
+            try:
+                part_offset = [float(v.get().strip() or "0")
+                               for v in self.part_offset]
+                part_rotate = [float(v.get().strip() or "0")
+                               for v in self.part_rotate]
+            except ValueError:
+                messagebox.showerror(L("input_error"), L("err_invalid_float"))
+                return
+        if self.graft_json.get().strip() and \
+                not os.path.isfile(self.graft_json.get().strip()):
+            messagebox.showwarning(
+                L("notice"), L("warn_graft_not_found",
+                               path=self.graft_json.get().strip()))
+            return
+
+        opts = {
+            "up_axis": self.up_axis.get() or "auto",
+            "merge_materials": bool(self.merge_materials.get()),
+            "no_partition": bool(self.no_partition.get()),
+            "pbr_policy": self.pbr_policy.get() or "normal",
+            "two_sided": self.two_sided.get() or "auto",
+            "auto_scale": auto_scale,
+            "auto_factor": auto_factor,
+            "ground_y": ground_y,
+            "graft_json": self.graft_json.get().strip(),
+            "part_bma": self.part_bma.get().strip(),
+            "attach_bone": self.attach_bone.get().strip(),
+            "part_offset": part_offset,
+            "part_rotate": part_rotate,
+            "allow_no_part": bool(self.allow_no_part.get()),
+        }
 
         if not bma_fbx:
             messagebox.showwarning(L("notice"), L("warn_no_bma"))
@@ -298,18 +600,48 @@ class ConvertApp:
 
         threading.Thread(target=self._worker,
                          args=(bma_fbx, bma_name, anims, out_dir, gs,
-                               bool(self.gen_cms.get())),
+                               bool(self.gen_cms.get()), opts),
                          daemon=True).start()
 
-    def _worker(self, bma_fbx, bma_name, anims, out_dir, gs, gen_cms):
+    def _worker(self, bma_fbx, bma_name, anims, out_dir, gs, gen_cms, opts):
         """后台线程：逐项转换，回主线程更新状态。"""
         try:
+            # Shared options. --auto-scale replaces --game-scale: the value is
+            # derived from the reference BMA's head height instead.
+            common = ["--up-axis", opts["up_axis"]]
+            if opts["auto_scale"]:
+                common += ["--auto-scale", opts["auto_scale"]]
+            else:
+                common += ["--game-scale", str(gs)]
+
+            bma_args = list(common)
+            if opts["merge_materials"]:
+                bma_args.append("--no-multi-material")
+            if opts["no_partition"]:
+                bma_args.append("--no-partition")
+            bma_args += ["--pbr-policy", opts["pbr_policy"]]
+            bma_args += ["--two-sided", opts["two_sided"]]
+            if opts["ground_y"] is not None:
+                bma_args += ["--ground-y", str(opts["ground_y"])]
+            if opts["graft_json"]:
+                bma_args += ["--graft-json", opts["graft_json"]]
+                if opts["part_bma"]:
+                    bma_args += ["--part-bma", opts["part_bma"]]
+                if opts["attach_bone"]:
+                    bma_args += ["--attach-bone", opts["attach_bone"]]
+                bma_args += ["--part-offset"] + [str(v) for v in
+                                                 opts["part_offset"]]
+                bma_args += ["--part-rotate"] + [str(v) for v in
+                                                 opts["part_rotate"]]
+                if opts["allow_no_part"]:
+                    bma_args.append("--allow-no-part")
+
             # 1. BMA
             bma_out = os.path.join(out_dir, _ensure_ext(bma_name, ".bma"))
             self._ui(lambda: self._set_status("status_convert_bma"))
             code, log = self._run_pipeline(
                 [os.path.join(GUI_DIR, "fbx_to_bma.py"),
-                 bma_fbx, bma_out, "--game-scale", str(gs)])
+                 bma_fbx, bma_out] + bma_args)
             self._ui(lambda log=log: self._log(log))
             if code != 0:
                 self._ui(lambda log=log, code=code: self._fail(
@@ -318,12 +650,30 @@ class ConvertApp:
 
             # 2. CMS 碰撞网格（可选，默认不生成）
             if gen_cms:
+                # Collision geometry must use the same scale as the BMA.
+                # With auto-scale that value is computed, not the manual field.
+                cms_gs = gs
+                if opts.get("auto_scale"):
+                    try:
+                        from auto_game_scale import (
+                            compute_game_scale, source_head_y_from_bma)
+                        cms_gs = compute_game_scale(
+                            bma_fbx,
+                            source_head_y_from_bma(opts["auto_scale"]),
+                            opts.get("up_axis", "auto"))
+                        self._ui(lambda cms_gs=cms_gs: self._log(
+                            L("log_cms_scale", gs=cms_gs)))
+                    except Exception as e:  # keep the CMS step usable
+                        self._ui(lambda e=e: self._log(
+                            L("warn_cms_scale", err=e)))
+                if opts.get("ground_y") is not None:
+                    self._ui(lambda: self._log(L("warn_cms_ground")))
                 bma_base = os.path.splitext(os.path.basename(bma_out))[0]
                 cms_out = os.path.join(out_dir, f"collision_{bma_base}.cms")
                 self._ui(lambda: self._set_status("status_convert_cms"))
                 code, log = self._run_pipeline(
                     [os.path.join(GUI_DIR, "fbx_to_cms.py"),
-                     bma_fbx, "--output", cms_out, "--game-scale", str(gs)])
+                     bma_fbx, "--output", cms_out, "--game-scale", str(cms_gs)])
                 self._ui(lambda log=log: self._log(log))
                 if code != 0:
                     self._ui(lambda log=log, code=code: self._fail(
@@ -331,13 +681,16 @@ class ConvertApp:
                     return
 
             # 3. BSA（每个动画用同一个 BMA 作 skeleton）
+            bsa_args = list(common)
+            if opts["auto_factor"] != 1.0:
+                bsa_args += ["--auto-scale-factor", str(opts["auto_factor"])]
             for i, (fbx, name) in enumerate(anims):
                 self._ui(lambda i=i, name=name, total=len(anims): self._set_status(
                     "status_convert_bsa", i=i + 1, total=total, name=name))
                 bsa_out = os.path.join(out_dir, _ensure_ext(name, ".bsa"))
                 code, log = self._run_pipeline(
                     [os.path.join(GUI_DIR, "fbx_to_bsa.py"),
-                     fbx, bma_out, bsa_out, "--game-scale", str(gs)])
+                     fbx, bma_out, bsa_out] + bsa_args)
                 self._ui(lambda log=log: self._log(log))
                 if code != 0:
                     self._ui(lambda name=name, log=log, code=code: self._fail(
@@ -355,7 +708,7 @@ class ConvertApp:
             self._busy = False
 
     def _run_pipeline(self, cmd) -> tuple:
-        """运行 gui/ 内 pipeline 脚本，返回 (exit_code, 输出文本)。"""
+        """运行 lib/ 内 pipeline 脚本，返回 (exit_code, 输出文本)。"""
         try:
             result = subprocess.run(
                 [sys.executable] + cmd,

@@ -4,24 +4,24 @@ FBX Interpreter — converts parsed FBXElem tree into typed Python data classes.
 Coordinates: FBX native Y-up throughout. No axis conversion.
 Bind matrix: inv(world_bind) stored in D3D column-major format.
 
-> **2026-08-03 读取端重写留痕**：
+> **2026-08-03（08-03-restore-legacy-fbx-reader）读取端重写留痕**：
 > 本模块对齐 ufbx 语义（ufbx-main/ufbx.c 算法），使纯 py 读取数据与
-> ``ufbx_adapter``（纯 py ufbx 语义对照）数值一致（力争字节一致）：
+> ``ufbx_adapter``（fbx_to_json.exe）数值一致（力争字节一致）：
 > - ``extract_skeleton``：世界 bind = Model 层级 **node_to_world 合成**
->   （``T · Roff · Rp · Rpre · R · Rpost · Rp⁻¹ · Soff · Sp · S · Sp⁻¹``，
->   对齐 ```` ``ufbxi_get_transform``）；BindPose 仅作 fallback
->   （约定：node_to_world 是蒙皮权威来源，BindPose 可因 skin cluster 而异）。
-> - ``extract_mesh``：**per-face-corner 展开**（对齐 ````），
->   UV V-flip ``1.0-v`` 保留（UV V 方向约定：V=0 在顶部，下游 build_obj_data
->   不再 flip）。
+> （``T · Roff · Rp · Rpre · R · Rpost · Rp⁻¹ · Soff · Sp · S · Sp⁻¹``，
+> 对齐 ``ufbx.c:22836-22905`` ``ufbxi_get_transform``）；BindPose 仅作 fallback
+> 。
+> - ``extract_mesh``：**per-face-corner 展开**（对齐 ``fbx_to_json.c:98-155``），
+> UV V-flip ``1.0-v`` 保留。
 > - ``extract_skin``：per-face-corner + cluster→bone 解析 + 权重归一 255
->   （对齐 ````）。权重按 **float32 + %.9g** 圆整后归一，
->   以复刻 ufbx JSON 输出（``print_matrix`` 的 %.9g）经 ``ufbx_adapter``
-#    归一产生的字节。
+> （对齐 ``fbx_to_json.c:184-217``）。权重按 **float32 + %.9g** 圆整后归一，
+> 以复刻 ufbx JSON 输出（``print_matrix`` 的 %.9g）经 ``ufbx_adapter``
+# 归一产生的字节。
 >
-> **【2026-08-04 check 修正】``extract_animation``（legacy 线性兜底）的 Euler→quat
-> 公式 ``qz`` 项曾被重写误改为 ``sx * cy * cz``，已恢复为正确形式 ``sx * sy * cz``
-> （与模块内 ``_euler_to_quat_xyz`` 一致）。BSA 管线不受影响（走 fbx_evaluate.py）。"""
+> **【2026-08-04 check 修正】``extract_animation``（legacy 线性兜底，fbx_tool.py 仍消费）
+> 的 Euler→quat 公式 ``qz`` 项曾被重写误改为 ``sx * cy * cz``（08-03 重写时笔误），
+> 已恢复为正确形式 ``sx * sy * cz``（与模块内 ``_euler_to_quat_xyz`` 及 git HEAD
+> 原版一致）。BSA 管线不受影响（走 fbx_evaluate.py 的 ``_euler_to_quat_xyz``）。"""
 
 from __future__ import annotations
 import math
@@ -65,10 +65,10 @@ def elem_uuid(elem: Optional[FBXElem]) -> Optional[int]:
 def elem_name_class(elem: Optional[FBXElem]) -> Tuple[str, str]:
     """Extract (name, class) from a node element (props 1 and 2).
 
-    FBX stores name and class combined: props[1] = "name\\0\\x01class".
-    After parsing, props[1] may be the tag (e.g. b'Model') and
-    props[2] the subtype, or props[1] name + props[2] class separately.
-    """
+ FBX stores name and class combined: props[1] = "name\\0\\x01class".
+ After parsing, props[1] may be the tag (e.g. b'Model') and
+ props[2] the subtype, or props[1] name + props[2] class separately.
+ """
     if elem is None or len(elem.props) < 2:
         return ("", "")
     p1 = elem.props[1]
@@ -97,6 +97,27 @@ def elem_name_class(elem: Optional[FBXElem]) -> Tuple[str, str]:
 
 # ── Data Classes ──────────────────────────────────────────────────
 
+# §World Bind Source Selection（2026-09-25）：True = bind 取 Pose/BindPose（蒙皮时姿态，
+# 与网格一致）；False = 旧行为（node_to_world 节点静态姿态）。供探针做**非循环**对照。
+# ⚠ 2026-09-26：Pose 路线已被 `BIND_SOURCE`（TransformLink）取代，见下方常量与
+# spec「2026-09-26 续」。本常量保留以免破坏既有探针脚本（置 False 时 BIND_SOURCE
+# 强制回退 "node"）。
+USE_BINDPOSE_FOR_BIND = False
+
+# §World Bind Source Selection（2026-09-26 定准，
+# 「2026-09-26 续」）：
+# "node" → 旧行为：bind_matrix_world = node_to_world（默认）。
+# "transformlink" → 一律用 Cluster.TransformLink（布局 = M^T，轴向数据驱动）。
+# "auto" → 两种源一致（偏差在容差内）时保留 node（既有交付逐字节不变），
+# 显著不一致（节点姿态 ≠ 蒙皮姿态，如 bowman）时整体切 TransformLink。
+BIND_SOURCE = "auto"
+
+# "auto" 判据：TransformLink（换向后）与 node_to_world 的整文件最大偏差低于此值即视为
+# "同一套数据"（Maria dpos 1e-4 / drot 0.059°、Mutant 0/0 ⇒ 保留 node；bowman 26.8 / 47°）。
+_TL_SAME_DPOS = 1e-2      # 世界单位（FBX 原始，非游戏单位）
+_TL_SAME_DROT_DEG = 5.0   # 度
+
+
 @dataclass
 class FBXBone:
     name: str
@@ -124,6 +145,9 @@ class FBXMeshData:
 class FBXSkinData:
     bone_indices: List[List[int]] = field(default_factory=list)   # per-vertex bone indices
     weights_dword: List[int] = field(default_factory=list)        # per-vertex packed DWORD
+    # 2026-08-27 fragment/mat_id 分块保留: per-vertex mat_id (glb_to_bma
+    # reads primitive→material index; fbx path leaves it empty).
+    mat_ids: List[int] = field(default_factory=list)              # per-vertex mat_id
 
 
 @dataclass
@@ -138,13 +162,14 @@ class FBXAnimation:
     bone_names: List[str] = field(default_factory=list)
 
 
-# ── Transform composition helpers ( port) ───────
+# ── Transform composition helpers (ufbx.c:22695-22905 port) ───────
 
 def _euler_to_quat_xyz(v: Tuple[float, float, float]) -> Tuple[float, float, float, float]:
     """Euler XYZ (degrees) → quaternion (x,y,z,w), matching ufbx_euler_to_quat.
 
-    ``ufbx_euler_to_quat``).
-    """
+ Evidence anchor: ufbx.c:31566-31583 (UFBX_ROTATION_ORDER_XYZ branch of
+ ``ufbx_euler_to_quat``).
+ """
     hx = math.radians(v[0]) * 0.5
     hy = math.radians(v[1]) * 0.5
     hz = math.radians(v[2]) * 0.5
@@ -160,7 +185,7 @@ def _euler_to_quat_xyz(v: Tuple[float, float, float]) -> Tuple[float, float, flo
 
 def _quat_mul(a: Tuple[float, float, float, float],
               b: Tuple[float, float, float, float]) -> Tuple[float, float, float, float]:
-    """Hamilton product a·b. Evidence anchor:  (ufbxi_mul_quat)."""
+    """Hamilton product a·b. Evidence anchor: ufbx.c:22662-22670 (ufbxi_mul_quat)."""
     ax, ay, az, aw = a
     bx, by, bz, bw = b
     return (
@@ -173,7 +198,7 @@ def _quat_mul(a: Tuple[float, float, float, float],
 
 def _quat_rotate_vec3(q: Tuple[float, float, float, float],
                       v: Tuple[float, float, float]) -> Tuple[float, float, float]:
-    """Rotate vector by quaternion. Evidence anchor:  (ufbx_quat_rotate_vec3)."""
+    """Rotate vector by quaternion. Evidence anchor: ufbx.c:31554-31564 (ufbx_quat_rotate_vec3)."""
     x, y, z = v
     qx, qy, qz, qw = q
     xy = qx * y - qy * x
@@ -190,8 +215,8 @@ def _is_zero_vec3(v: Tuple[float, float, float]) -> bool:
 
 
 def _mul_rotate(t: Dict[str, Any], v: Tuple[float, float, float]) -> None:
-    """ufbxi_mul_rotate : q = euler_to_quat(v, order);
-    t.rotation = q·t.rotation; t.translation = q.rotate(t.translation) if non-zero."""
+    """ufbxi_mul_rotate (ufbx.c:22695-22709): q = euler_to_quat(v, order);
+ t.rotation = q·t.rotation; t.translation = q.rotate(t.translation) if non-zero."""
     if _is_zero_vec3(v):
         return
     q = _euler_to_quat_xyz(v)
@@ -201,8 +226,8 @@ def _mul_rotate(t: Dict[str, Any], v: Tuple[float, float, float]) -> None:
 
 
 def _mul_inv_rotate(t: Dict[str, Any], v: Tuple[float, float, float]) -> None:
-    """ufbxi_mul_inv_rotate : q = euler_to_quat(v); q = -q;
-    t.rotation = q·t.rotation; t.translation = q.rotate(t.translation) if non-zero."""
+    """ufbxi_mul_inv_rotate (ufbx.c:22726-22741): q = euler_to_quat(v); q = -q;
+ t.rotation = q·t.rotation; t.translation = q.rotate(t.translation) if non-zero."""
     if _is_zero_vec3(v):
         return
     q = _euler_to_quat_xyz(v)
@@ -213,8 +238,8 @@ def _mul_inv_rotate(t: Dict[str, Any], v: Tuple[float, float, float]) -> None:
 
 
 def _mul_scale(t: Dict[str, Any], v: Tuple[float, float, float]) -> None:
-    """ufbxi_mul_scale : component-wise scale of
-    translation and scale."""
+    """ufbxi_mul_scale (ufbx.c:22642-22650): component-wise scale of
+ translation and scale."""
     t['translation'] = (t['translation'][0] * v[0], t['translation'][1] * v[1], t['translation'][2] * v[2])
     t['scale'] = (t['scale'][0] * v[0], t['scale'][1] * v[1], t['scale'][2] * v[2])
 
@@ -222,8 +247,9 @@ def _mul_scale(t: Dict[str, Any], v: Tuple[float, float, float]) -> None:
 def _transform_to_16(t: Dict[str, Any]) -> List[float]:
     """Convert (translation, quat, scale) → 4×4 row-major 16 floats (T at [3,7,11]).
 
-    expanded to row-major with T at [3,7,11] per spec (ufbx_adapter._ufbx_to_16).
-    """
+ Evidence anchor: ufbx.c:31828-31852 (ufbx_transform_to_matrix, 3×4 column-major);
+ expanded to row-major with T at [3,7,11] per spec (ufbx_adapter._ufbx_to_16).
+ """
     q = t['rotation']
     sx = 2.0 * t['scale'][0]
     sy = 2.0 * t['scale'][1]
@@ -251,10 +277,10 @@ def _transform_to_16(t: Dict[str, Any]) -> List[float]:
 def _mat4_mul_16(a: List[float], b: List[float]) -> List[float]:
     """Multiply two 4×4 row-major matrices (16 floats each, T at [3,7,11]).
 
-    Double-precision — used for the LOCAL bind (parent-relative) computation,
-    matching ``ufbx_adapter`` which computes local binds in Python double from
-    the float32 world matrices (see extract_skeleton).
-    """
+ Double-precision — used for the LOCAL bind (parent-relative) computation,
+ matching ``ufbx_adapter`` which computes local binds in Python double from
+ the float32 world matrices (see extract_skeleton).
+ """
     return [
         a[0]*b[0] + a[1]*b[4] + a[2]*b[8] + a[3]*b[12],
         a[0]*b[1] + a[1]*b[5] + a[2]*b[9] + a[3]*b[13],
@@ -278,8 +304,8 @@ def _mat4_mul_16(a: List[float], b: List[float]) -> List[float]:
 def _mat4_inv_16(m: List[float]) -> List[float]:
     """Invert an affine 4×4 row-major matrix (T at [3,7,11]).
 
-    Inverse of [R|T; 0|1] is [R^T | -R^T·T; 0|1] (matches ufbx_adapter._mat4_inv).
-    """
+ Inverse of [R|T; 0|1] is [R^T | -R^T·T; 0|1] (matches ufbx_adapter._mat4_inv).
+ """
     a00, a01, a02 = m[0], m[1], m[2]
     a10, a11, a12 = m[4], m[5], m[6]
     a20, a21, a22 = m[8], m[9], m[10]
@@ -307,27 +333,46 @@ def _mat4_inv_16(m: List[float]) -> List[float]:
     return inv
 
 
+def _uniform_scale_16(m16: List[float]) -> float:
+    """Uniform scale factor of a 4×4 (row-major): mean column norm of the 3×3 block.
+
+ Used by the 2026-09-26 node-scale normalization (Hunyuan/SkinTokens FBX carry
+ a global ×100 in the Model/Armature nodes). 1.0 for unit-scale (Mixamo) files.
+ """
+    c0 = math.sqrt(m16[0] * m16[0] + m16[4] * m16[4] + m16[8] * m16[8])
+    c1 = math.sqrt(m16[1] * m16[1] + m16[5] * m16[5] + m16[9] * m16[9])
+    c2 = math.sqrt(m16[2] * m16[2] + m16[6] * m16[6] + m16[10] * m16[10])
+    return (c0 + c1 + c2) / 3.0
+
+
+def _scale_16(m16: List[float], s: float) -> List[float]:
+    """Divide a 4×4 (row-major) rotation+translation by ``s`` (projective row kept)."""
+    if s <= 1e-12:
+        return list(m16)
+    return [m16[i] / s for i in range(15)] + [1.0]
+
+
 def _f32_round9(x: float) -> float:
     """Round a float to the value ufbx JSON round-trips to (float32 + %.9g).
 
-    ufbx JSON output prints ufbx_real values with ``%.9g`` (e.g. 0.7f → 0.699999988).
-    ``ufbx_adapter`` then normalises skin weights from those 9-significant-digit
-    values. Reproducing the float32→%.9g→float64 round-trip is required for
-    byte-identical skin weight DWORDs (verified 2026-08-03: 4-weight vertices
-    like (0.464300007, 0.392100006, 0.100000001, 0.0436000004) flip round()
-    boundaries otherwise).
-    """
+ fbx_to_json.c prints ufbx_real values with ``%.9g`` (e.g. 0.7f → 0.699999988).
+ ``ufbx_adapter`` then normalises skin weights from those 9-significant-digit
+ values. Reproducing the float32→%.9g→float64 round-trip is required for
+ byte-identical skin weight DWORDs (verified 2026-08-03: 4-weight vertices
+ like (0.464300007, 0.392100006, 0.100000001, 0.0436000004) flip round
+ boundaries otherwise).
+ """
     return float(f'{struct.unpack("f", struct.pack("f", x))[0]:.9g}')
 
 
 def _read_node_local_props(obj: FBXElem) -> Dict[str, Any]:
     """Read static transform properties from a Model node's Properties70.
 
-    Returns a dict consumed by ``_get_transform_from_props``. Defaults follow
-    ufbx: translation/rotation/pivots/offsets = 0, scaling = 1,
-    RotationOrder = XYZ (0), RotationActive = 1,
-    RotationSpaceForLimitOnly = 0.
-    """
+ Returns a dict consumed by ``_get_transform_from_props``. Defaults follow
+ ufbx: translation/rotation/pivots/offsets = 0, scaling = 1,
+ RotationOrder = XYZ (0), RotationActive = 1,
+ RotationSpaceForLimitOnly = 0.
+ """
     def _find(name: bytes):
         p70 = elem_find_first(obj, b'Properties70')
         if p70 is None:
@@ -373,14 +418,14 @@ def _read_node_local_props(obj: FBXElem) -> Dict[str, Any]:
 
 
 def _get_transform_from_props(p: Dict[str, Any]) -> Dict[str, Any]:
-    """Port of ufbxi_get_transform .
+    """Port of ufbxi_get_transform (ufbx.c:22836-22905).
 
-    Composition order (row-vector):
-        T · Roff · Rp · Rpre · R · Rpost · Rp⁻¹ · Soff · Sp · S · Sp⁻¹
-    where use_rotation_space gates Rpre/R/Rpost .
-    Mixamo sets RotationActive=1 and no RotationSpaceForLimitOnly, so
-    use_rotation_space is true and PreRotation is applied after Lcl Rotation.
-    """
+ Composition order (row-vector):
+ T · Roff · Rp · Rpre · R · Rpost · Rp⁻¹ · Soff · Sp · S · Sp⁻¹
+ where use_rotation_space gates Rpre/R/Rpost (ufbx.c:22873-22879).
+ Mixamo sets RotationActive=1 and no RotationSpaceForLimitOnly, so
+ use_rotation_space is true and PreRotation is applied after Lcl Rotation.
+ """
     t = {'translation': (0.0, 0.0, 0.0), 'rotation': (0.0, 0.0, 0.0, 1.0), 'scale': (1.0, 1.0, 1.0)}
     scale_pivot = p['scale_pivot']
     rot_pivot = p['rot_pivot']
@@ -463,10 +508,10 @@ class FBXInterpreter:
     def _collect_bone_models(self) -> Tuple[List[int], Dict[int, str], Dict[int, int]]:
         """Find bone Model uids, names, and parent relationships.
 
-        Bones = Model nodes whose subtype is ``LimbNode`` (Mixamo FBX has both
-        Model and NodeAttribute with LimbNode class; only Model nodes are bones).
-        Parent = the OO-connected Model parent (FBX OO: src=child, dst=parent).
-        """
+ Bones = Model nodes whose subtype is ``LimbNode`` (Mixamo FBX has both
+ Model and NodeAttribute with LimbNode class; only Model nodes are bones).
+ Parent = the OO-connected Model parent (FBX OO: src=child, dst=parent).
+ """
         bone_uuids: List[int] = []
         bone_names: Dict[int, str] = {}
         for uid, obj in self._objects.items():
@@ -489,10 +534,10 @@ class FBXInterpreter:
     def _order_bones_dfs(bone_uuids: List[int], bone_parents: Dict[int, int]) -> List[int]:
         """Depth-first ordering matching ufbx_adapter.extract_skeleton.
 
-        Roots (no bone parent) in object order; children in object order.
-        This matches the DFS used by ufbx_adapter (which reads the ufbx
-        breadth-first node array) for Mixamo files.
-        """
+ Roots (no bone parent) in object order; children in object order.
+ This matches the DFS used by ufbx_adapter (which reads the ufbx
+ breadth-first node array) for Mixamo files.
+ """
         bone_set = set(bone_uuids)
         children_of: Dict[int, List[int]] = {}
         root_nodes: List[int] = []
@@ -523,12 +568,12 @@ class FBXInterpreter:
     def _bindpose_world_fallback(self) -> Dict[int, List[float]]:
         """Parse BindPose world matrices (FALLBACK ONLY for node_to_world).
 
-        World bind source selection: node_to_world is the authoritative
-        skinning source; bind_poses may disagree per skin
-        cluster (Maria.fbx body skinCluster1 == node_to_world, sword skinCluster2
-        diverges on 21/65 bones). Used only when a Model node has no usable
-        transform properties.
-        """
+ spec "World Bind Source Selection" : node_to_world
+ is the authoritative skinning source; bind_poses may disagree per skin
+ cluster (Maria.fbx body skinCluster1 == node_to_world, sword skinCluster2
+ diverges on 21/65 bones). Used only when a Model node has no usable
+ transform properties.
+ """
         world_bind: Dict[int, Matrix4] = {}
         for uid, obj in self._objects.items():
             if obj.id != b'Pose':
@@ -547,23 +592,167 @@ class FBXInterpreter:
             out[uid] = m.to_list()
         return out
 
+    def _cluster_bind_worlds(self) -> Dict[int, List[float]]:
+        """§World Bind Source Selection（2026-09-25）：`Cluster.TransformLink`。
+
+ FBX SDK 定义 ``globalBindposeInverseMatrix = inv(TransformLink) * Transform``，
+ 其中 ``TransformLink`` = **蒙皮时** link 节点的全局矩阵、``Transform`` = geometry
+ 节点的全局矩阵。二者都在 **FBX 场景坐标系**（与 Model 节点、网格顶点同一套），
+ 故天然与网格一致 —— **绕开 `Pose` 的 UpAxis/主序问题**（2026-09-25 实测：Pose 按
+ 声明的 y-up 存而网格是 z-up，换算后位置对、旋转差 ~179°）。
+
+ 多簇文件（Maria body+sword）：**先到先得 + 只补缺**（`setdefault`），不做 last-wins；
+ 来源与簇数写进调用方日志。
+ """
+        out: Dict[int, List[float]] = {}
+        for uid, obj in self._objects.items():
+            if not (len(obj.props) >= 3 and obj.props[2] == b'Cluster'):
+                continue
+            tl = elem_find_first(obj, b'TransformLink')
+            if tl is None or not tl.props:
+                continue
+            flat = list(tl.props[0])
+            if len(flat) < 16:
+                continue
+            for ctype, src, dst, prop in self._connections:
+                if ctype != "OO":
+                    continue
+                for cand, other in ((dst, src), (src, dst)):
+                    if cand != uid:
+                        continue
+                    o = self._objects.get(other)
+                    if o is not None and o.id == b'Model':
+                        out.setdefault(other, flat)
+        return out
+
+    @staticmethod
+    def _tl_flat_to_world(flat, conv: bool) -> List[float]:
+        """`Cluster.TransformLink` 16 float → 世界矩阵（node_to_world 约定）。
+
+ spec「2026-09-26 续」：原始 16 float 是**行向量**约定（basis 在行、平移在末行）
+ 且按文件**实际轴**存。读法：``N0 = reshape(4,4).T``（列向量、同一轴）；
+ 需 y-up→z-up 归一（``conv=True``）时**左乘** ``Pc``（行向量等价写法
+ ``M @ inv(Pc)`` 后再转置）。旧写法 ``Pc @ M^T @ inv(Pc)``（共轭）多乘一次
+ ``inv(Pc)``，恰产生 90° 误差（已留痕）。
+ """
+        M = np.array(flat, dtype=np.float64).reshape(4, 4).T
+        if conv:
+            PC = np.array([[1.0, 0.0, 0.0, 0.0],
+                           [0.0, 0.0, -1.0, 0.0],
+                           [0.0, 1.0, 0.0, 0.0],
+                           [0.0, 0.0, 0.0, 1.0]], dtype=np.float64)
+            M = PC @ M
+        return M.ravel().tolist()
+
+    @staticmethod
+    def _world_pos_dist(a: List[float], b: List[float]) -> float:
+        return math.sqrt((a[3] - b[3]) ** 2 + (a[7] - b[7]) ** 2 + (a[11] - b[11]) ** 2)
+
+    @staticmethod
+    def _world_rot_deg(a: List[float], b: List[float]) -> float:
+        ra = np.array(a, dtype=np.float64).reshape(4, 4)[:3, :3]
+        rb = np.array(b, dtype=np.float64).reshape(4, 4)[:3, :3]
+        c = (np.trace(ra.T @ rb) - 1.0) / 2.0
+        return math.degrees(math.acos(max(-1.0, min(1.0, float(c)))))
+
+    def _resolve_transformlink_worlds(self, world_mats: Dict[int, List[float]],
+                                      ordered_uuids: List[int],
+                                      bone_parents: Dict[int, int]) -> None:
+        """按 ``BIND_SOURCE`` 用 Cluster.TransformLink 覆写世界 bind（原地）。
+
+ 契约见 spec「2026-09-26 续」(1)-(5)。仅覆盖**取到 TransformLink 的骨**；
+ 轴向归一（恒等 vs y-up→z-up）用"与 node_to_world 骨位置总距离最小"数据驱动选择。
+
+ **2026-09-26 续 2（`*_end` 一致性）**：没有 Cluster 的叶标记骨（bowman 的
+ `Head_end`/`LeftHand_end`/`RightHand_end`/`LeftToeBase_end`/`RightToeBase_end`）
+ 不保留 node（T-pose）世界，而是**由已覆写的父骨 TL 世界 @ 该骨 node 局部**派生
+ （`world = TL_parent_world @ node_local`）⇒ 标记骨落在父骨 A-pose 的尖端，与父骨
+ 同帧自洽（局部偏移在 A/T 两姿态下骨长一致，故 tip 正确）。父骨未覆写的骨保持 node。
+ """
+        src = BIND_SOURCE
+        if src == "node":
+            return
+        tl = self._cluster_bind_worlds()
+        if not tl:
+            print("[info] BIND_SOURCE=transformlink: no Cluster.TransformLink found")
+            return
+
+        def _cand(flat, conv):
+            return self._tl_flat_to_world(flat, conv)
+
+        def _total(conv):
+            tot = 0.0
+            for uid, flat in tl.items():
+                if uid in world_mats:
+                    tot += self._world_pos_dist(_cand(flat, conv), world_mats[uid])
+            return tot
+
+        d_id, d_cv = _total(False), _total(True)
+        use_conv = d_cv < d_id
+        maxd = maxr = 0.0
+        for uid, flat in tl.items():
+            if uid not in world_mats:
+                continue
+            N = _cand(flat, use_conv)
+            maxd = max(maxd, self._world_pos_dist(N, world_mats[uid]))
+            maxr = max(maxr, self._world_rot_deg(N, world_mats[uid]))
+
+        axis = "y-up->z-up" if use_conv else "identity"
+        if src == "auto" and maxd < _TL_SAME_DPOS and maxr < _TL_SAME_DROT_DEG:
+            print(f"[info] BIND_SOURCE=auto: TransformLink == node_to_world "
+                  f"(maxdpos={maxd:.4f}, maxdrot={maxr:.3f}deg, axis={axis}); keep node")
+            return
+
+        # Snapshot node worlds + node locals (before overriding) for the derive pass.
+        node_worlds = {uid: list(world_mats[uid]) for uid in ordered_uuids}
+        node_local: Dict[int, List[float]] = {}
+        for uid in ordered_uuids:
+            p = bone_parents.get(uid)
+            if p is not None and p in node_worlds:
+                node_local[uid] = _mat4_mul_16(_mat4_inv_16(node_worlds[p]), node_worlds[uid])
+            else:
+                node_local[uid] = list(node_worlds[uid])
+
+        overridden: set = set()
+        n = 0
+        for uid in ordered_uuids:
+            if uid in tl:
+                world_mats[uid] = _cand(tl[uid], use_conv)
+                overridden.add(uid)
+                n += 1
+        # Derive non-TransformLink descendants of overridden bones from the parent
+        # TL world @ node local, so marker/`*_end` bones stay in the parent's frame.
+        derived = 0
+        for uid in ordered_uuids:
+            if uid in overridden:
+                continue
+            p = bone_parents.get(uid)
+            if p is not None and p in overridden:
+                world_mats[uid] = _mat4_mul_16(world_mats[p], node_local[uid])
+                overridden.add(uid)
+                derived += 1
+        print(f"[info] bind_matrix_world <- TransformLink: {n}/{len(ordered_uuids)} bone(s)"
+              f"{f' + {derived} derived' if derived else ''}; "
+              f"axis conversion={axis} (dist id={d_id:.3f} conv={d_cv:.3f}; "
+              f"dev vs node maxdpos={maxd:.4f} maxdrot={maxr:.3f}deg)")
+
     def extract_skeleton(self) -> FBXSkeleton:
         """Build skeleton from FBX objects + connections.
 
-        World bind (``bind_matrix_world``) = **node_to_world** — the Model
-        hierarchy's static world transform computed from Properties70
-        (``T · Roff · Rp · Rpre · R · Rpost · Rp⁻¹ · Soff · Sp · S · Sp⁻¹``,
-        port of ufbxi_get_transform ). This is the
-        authoritative skinning source () and matches the
-        hierarchy BSA animation is evaluated from. BindPose is fallback only.
+ World bind (``bind_matrix_world``) = **node_to_world** — the Model
+ hierarchy's static world transform computed from Properties70
+ (``T · Roff · Rp · Rpre · R · Rpost · Rp⁻¹ · Soff · Sp · S · Sp⁻¹``,
+ port of ufbxi_get_transform ufbx.c:22836-22905). This is the
+ authoritative skinning source (ufbx.h:2031-2037) and matches the
+ hierarchy BSA animation is evaluated from. BindPose is fallback only.
 
-        Bones are ordered parents-before-children via DFS (matching
-        ``ufbx_adapter.extract_skeleton``).
+ Bones are ordered parents-before-children via DFS (matching
+ ``ufbx_adapter.extract_skeleton``).
 
-        ``bind_matrix_world``: 16 floats row-major, T at [3,7,11] (Matrix4._m).
-        ``bind_matrix``: local parent-relative, 16 floats row-major,
-        T at [12,13,14] (bma_writer convention).
-        """
+ ``bind_matrix_world``: 16 floats row-major, T at [3,7,11] (Matrix4._m).
+ ``bind_matrix``: local parent-relative, 16 floats row-major,
+ T at [12,13,14] (bma_writer convention).
+ """
         bone_uuids, bone_names, bone_parents = self._collect_bone_models()
         if not bone_uuids:
             return FBXSkeleton()
@@ -595,6 +784,61 @@ class FBXInterpreter:
             if not has_props and uid in bindpose_fallback:
                 world_16 = bindpose_fallback[uid][:]
             world_mats[uid] = world_16
+
+        # ── §World Bind Source Selection（2026-09-25 修正）──────────────── # 网格是按 **BindPose**（蒙皮时姿态）蒙皮的；`node_to_world` 只是节点的静态/当前
+        # 姿态。两者在"节点 T-pose + 网格 A-pose"的文件里不同（bowman 实测：节点臂 88.9°
+        # =水平，网格臂 51.7°=下垂 ⇒ bind 取节点会让手骨离网格 0.35）。故 bind 优先取
+        # BindPose。但 Pose 矩阵按文件**声明的 UpAxis** 存（本例 y-up），而 Model/网格
+        # 实际是 z-up ⇒ 需一次轴向换算；用"使 BindPose 与 node_to_world 的骨位置总距离
+        # 最小"数据驱动地选（两姿态本就接近，故判据可靠），并把选择写进日志。
+        if bindpose_fallback and USE_BINDPOSE_FOR_BIND:
+            _PC = [1.0, 0.0, 0.0, 0.0,
+                   0.0, 0.0, -1.0, 0.0,      # p_zup = PC @ p_yup (x, -z, y)
+                   0.0, 1.0, 0.0, 0.0,
+                   0.0, 0.0, 0.0, 1.0]
+            _PC_INV = _mat4_inv_16(_PC)
+
+            def _conv(m16, use_conv):
+                if not use_conv:
+                    return list(m16)
+                return _mat4_mul_16(_mat4_mul_16(_PC, list(m16)), _PC_INV)
+
+            def _total_dist(use_conv):
+                tot = 0.0
+                for _u, _m in bindpose_fallback.items():
+                    if _u not in world_mats:
+                        continue
+                    _a = _conv(_m, use_conv)
+                    _b = world_mats[_u]
+                    tot += ((_a[3] - _b[3]) ** 2 + (_a[7] - _b[7]) ** 2
+                            + (_a[11] - _b[11]) ** 2) ** 0.5
+                return tot
+
+            _d_id, _d_cv = _total_dist(False), _total_dist(True)
+            _use = _d_cv < _d_id
+            _n = 0
+            for uid in ordered_uuids:
+                if uid in bindpose_fallback:
+                    world_mats[uid] = _conv(bindpose_fallback[uid], _use)
+                    _n += 1
+            print(f"[info] bind_matrix_world <- BindPose: {_n}/{len(ordered_uuids)} bone(s); "
+                  f"axis conversion={'y-up->z-up' if _use else 'identity'} "
+                  f"(dist id={_d_id:.3f} conv={_d_cv:.3f})")
+
+        # §2026-09-26：TransformLink 作为世界 bind（修正"节点姿态≠蒙皮姿态"）。
+        # 默认 BIND_SOURCE="node" 时本调用直接返回（旧行为不变）。
+        self._resolve_transformlink_worlds(world_mats, ordered_uuids, bone_parents)
+
+        # §2026-09-26 节点缩放归一（Hunyuan/SkinTokens 触发）：骨世界矩阵的旋转块带全局
+        # 均匀缩放（绿马 ×100，Mixamo ×1）⇒ 除以全局尺度，使骨帧**单位化**（引擎
+        # bind=inv(world) 才成立）。尺度 = 各骨世界旋转块平均列范数的中位数；≈1 时不动。
+        _scales = sorted(_uniform_scale_16(world_mats[u]) for u in ordered_uuids)
+        _gscale = _scales[len(_scales) // 2] if _scales else 1.0
+        if _gscale > 1e-9 and abs(_gscale - 1.0) > 1e-3:
+            for uid in ordered_uuids:
+                world_mats[uid] = _scale_16(world_mats[uid], _gscale)
+            print(f"[info] node global scale normalized: /{_gscale:.6f} "
+                  f"({len(ordered_uuids)} bone(s))")
 
         # Build bone list
         name_to_idx: Dict[int, int] = {}
@@ -665,22 +909,103 @@ class FBXInterpreter:
 
     # ── Mesh Extraction ──────────────────────────────────────────
 
+    def _geometry_material_map(self) -> Dict[int, int]:
+        """Map each Geometry uid to a *dense* material index (0..N-1).
+
+ The FBX keeps the chain in ``Connections``, not on the geometry:
+
+ OO Geometry:X -> Model:Y (which mesh object)
+ OO Material:M -> Model:Y (which material the object uses)
+ OP Texture:T -> Material:M prop = DiffuseColor / SpecularFactor
+
+ and the geometry itself carries a ``LayerElementMaterial`` telling which
+ slot of the Model's material list each polygon uses. For Blender's
+ one-material-per-object export every geometry is
+ ``MappingInformationType=AllSame`` with ``Materials=[0]``, i.e. the
+ single material of its own Model.
+
+ Dense indices are handed out in first-encounter order over
+ ``self._objects`` (the same iteration ``extract_mesh`` uses), so the ids
+ are stable and match the vertex order that ``extract_mesh`` emits.
+
+ Cached in ``self._geom_mat_map`` — the connection scan is O(connections).
+ """
+        cached = getattr(self, '_geom_mat_map', None)
+        if cached is not None:
+            return cached
+
+        # Model -> its connected Material uids, in connection order.
+        model_materials: Dict[int, List[int]] = {}
+        for ctype, src, dst, _prop in self._connections:
+            if ctype == "OO" and dst in self._objects:
+                if self._objects[dst].id == b'Model' and self._objects.get(src) is not None \
+                        and self._objects[src].id == b'Material':
+                    model_materials.setdefault(dst, []).append(src)
+
+        # Geometry -> owning Model uid.
+        geom_to_model: Dict[int, int] = {}
+        for ctype, src, dst, _prop in self._connections:
+            if ctype == "OO" and dst in self._objects:
+                if self._objects[dst].id == b'Model' and self._objects.get(src) is not None \
+                        and self._objects[src].id == b'Geometry':
+                    geom_to_model[src] = dst
+
+        # Material uid -> dense index, assigned in Model/Geometry encounter order.
+        dense: Dict[int, int] = {}
+        result: Dict[int, int] = {}
+        for uid, geom_elem in self._objects.items():
+            if geom_elem.id != b'Geometry':
+                continue
+            model_uid = geom_to_model.get(uid)
+            if model_uid is None:
+                mat_uid = None
+            else:
+                mats = model_materials.get(model_uid, [])
+                # Which slot of that list this geometry uses.
+                lay = elem_find_first(geom_elem, b'LayerElementMaterial')
+                slot = 0
+                if lay is not None:
+                    direct = elem_find_first(lay, b'Materials')
+                    if direct is not None and direct.props and len(direct.props[0]):
+                        slot = int(direct.props[0][0])
+                mat_uid = mats[slot] if 0 <= slot < len(mats) else (mats[0] if mats else None)
+            if mat_uid is None:
+                # No material at all → keep it out of the map; the caller uses 0.
+                continue
+            if mat_uid not in dense:
+                dense[mat_uid] = len(dense)
+            result[uid] = dense[mat_uid]
+
+        # Dense index -> material uid, so callers that walk the raw FBX tree
+        # (texture extraction lives there, not in the reader) see the SAME
+        # ordering the reader assigned. Without this the two sides could disagree
+        # about which texture belongs to which mat_id.
+        self._mat_uids_by_dense = [u for u, _ in sorted(dense.items(), key=lambda kv: kv[1])]
+        self._geom_mat_map = result
+        return result
+
     def extract_mesh(self) -> FBXMeshData:
         """Extract geometry from ALL FBX meshes (merged, per-face-corner).
 
-        **per-face-corner expansion** (port of ):
-        - positions/normals/uvs are expanded to one entry per face corner
-          (``num_indices`` total), matching ufbx's flat face-corner buffers.
-        - faces are sequential triangle indices (0,1,2,...) via fan
-          triangulation ``(base, base+k, base+k+1)``, offset per merged mesh.
-        - UV V is flipped (``v = 1.0 - v``) — reader-level flip ONLY; downstream
-          ``build_obj_data`` must NOT flip again (UV V convention: V=0 at the top).
+ **per-face-corner expansion** (port of fbx_to_json.c:98-155):
+ - positions/normals/uvs are expanded to one entry per face corner
+ (``num_indices`` total), matching ufbx's flat face-corner buffers.
+ - faces are sequential triangle indices (0,1,2,...) via fan
+ triangulation ``(base, base+k, base+k+1)``, offset per merged mesh.
+ - UV V is flipped (``v = 1.0 - v``) — reader-level flip ONLY; downstream
+ ``build_obj_data`` must NOT flip again.
 
-        Stores ``_mesh_geom_info`` (per-geometry uid/vert_count/corners) for
-        ``extract_skin`` per-face-corner alignment.
-        """
+ Stores ``_mesh_geom_info`` (per-geometry uid/vert_count/corners) for
+ ``extract_skin`` per-face-corner alignment.
+ """
         mesh_data = FBXMeshData()
         geom_info: List[Dict[str, Any]] = []
+        # 2026-10-11 per-face-corner mat_id. Populated here (not in extract_skin)
+        # so the alignment with positions/normals/uvs is guaranteed by
+        # construction — every geometry appends exactly len(corner_vertices)
+        # entries, in the same order extract_skin iterates _mesh_geom_info.
+        mesh_mat_ids: List[int] = []
+        mat_map = self._geometry_material_map()
 
         for uid, geom_elem in self._objects.items():
             if geom_elem.id != b'Geometry':
@@ -691,7 +1016,7 @@ class FBXInterpreter:
             if verts_elem and verts_elem.props:
                 flat = verts_elem.props[0]
                 # _f32_round9: ufbx stores vertex positions as ufbx_real (float32)
-                # and prints them with %.9g (); replicating the
+                # and prints them with %.9g (fbx_to_json.c:113); replicating the
                 # round-trip keeps weld_mesh dedup identical to the ufbx path.
                 verts = [(_f32_round9(float(flat[i])), _f32_round9(float(flat[i + 1])),
                           _f32_round9(float(flat[i + 2])))
@@ -719,6 +1044,63 @@ class FBXInterpreter:
                 else:
                     mesh_data.positions.append((0.0, 0.0, 0.0))
 
+            # Material per corner. MappingInformationType selects how the
+            # LayerElementMaterial direct array is indexed:
+            # AllSame -> slot = Materials[0] (our Blender export)
+            # ByPolygon -> slot = Materials[MaterialsIndex[polygon]]
+            # ByVertex -> slot = Materials[MaterialsIndex[vertex]]
+            mid = mat_map.get(uid)
+            if mid is not None:
+                lay = elem_find_first(geom_elem, b'LayerElementMaterial')
+                mapping = elem_prop_first(elem_find_first(lay, b'MappingInformationType')) \
+                    if lay is not None else None
+                slots: List[int] = []
+                if mapping in (b'ByPolygon', b'ByPolygonVertex'):
+                    direct = elem_find_first(lay, b'Materials')
+                    idx = elem_find_first(lay, b'MaterialsIndex')
+                    dvals = [int(x) for x in direct.props[0]] if (direct and direct.props) else []
+                    ivals = [int(x) for x in idx.props[0]] if (idx and idx.props) else []
+                    n_poly = len(face_ranges)
+                    per_poly = [(dvals[ivals[p]] if (p < len(ivals) and ivals[p] < len(dvals))
+                                else (dvals[p] if p < len(dvals) else 0))
+                               for p in range(n_poly)]
+                    for (start, num) in face_ranges:
+                        slots.extend([per_poly[len(slots) and 0 or 0] if False else 0]
+                                     * 0)  # placeholder, filled below
+                    # expand polygon -> corners
+                    slots = []
+                    pi = 0
+                    for (start, num) in face_ranges:
+                        s = per_poly[pi] if pi < len(per_poly) else 0
+                        slots.extend([s] * num)
+                        pi += 1
+                    if len(slots) < len(corner_vertices):
+                        slots.extend([slots[-1] if slots else 0]
+                                     * (len(corner_vertices) - len(slots)))
+                elif mapping in (b'ByVertex', b'ByVertice'):
+                    direct = elem_find_first(lay, b'Materials')
+                    idx = elem_find_first(lay, b'MaterialsIndex')
+                    dvals = [int(x) for x in direct.props[0]] if (direct and direct.props) else []
+                    ivals = [int(x) for x in idx.props[0]] if (idx and idx.props) else []
+                    for vi in corner_vertices:
+                        k = ivals[vi] if (vi < len(ivals) and ivals[vi] < len(dvals)) \
+                            else (vi if vi < len(dvals) else 0)
+                        slots.append(dvals[k] if 0 <= k < len(dvals) else 0)
+                else:
+                    direct = elem_find_first(lay, b'Materials')
+                    slot = int(direct.props[0][0]) if (direct and direct.props and len(direct.props[0])) else 0
+                    slots = [slot] * len(corner_vertices)
+                # slots is a *material slot* number, but mat_map already returned
+                # the dense id for this geometry; only the slot decides whether a
+                # geometry is multi-material, which our export never is. Keep the
+                # dense id, and only use slots to detect a genuinely mixed geometry.
+                if any(s != slots[0] for s in slots):
+                    # Mixed within one geometry is not produced by the pipeline;
+                    # record it loudly rather than silently collapsing.
+                    print(f"[fbx] WARNING: geometry uid={uid} mixes material slots "
+                          f"{sorted(set(slots))}; collapsing to dense id {mid}")
+                mesh_mat_ids.extend([mid] * len(corner_vertices))
+
             self._extract_layer_per_corner(geom_elem, b'LayerElementNormal', mesh_data, 'normals', corner_vertices)
             self._extract_layer_per_corner(geom_elem, b'LayerElementUV', mesh_data, 'uvs', corner_vertices)
 
@@ -729,17 +1111,18 @@ class FBXInterpreter:
             geom_info.append({'uid': uid, 'vert_count': len(verts), 'corners': corner_vertices})
 
         self._mesh_geom_info = geom_info
+        self._mesh_mat_ids = mesh_mat_ids
         self._mesh_data = mesh_data
         return mesh_data
 
     def _extract_layer_per_corner(self, geom_elem, elem_id, mesh_data, attr, corners):
         """Extract one attribute layer expanded per-face-corner.
 
-        Handles MappingInformationType (ByPolygonVertex / ByVertex / AllSame)
-        and ReferenceInformationType (IndexToDirect / Direct), producing one
-        value per face corner (matching ufbx ``vertex_normal.indices[fi]`` /
-        ``vertex_uv.indices[fi]`` expansion). UV V-flip ``1.0 - v`` applied.
-        """
+ Handles MappingInformationType (ByPolygonVertex / ByVertex / AllSame)
+ and ReferenceInformationType (IndexToDirect / Direct), producing one
+ value per face corner (matching ufbx ``vertex_normal.indices[fi]`` /
+ ``vertex_uv.indices[fi]`` expansion). UV V-flip ``1.0 - v`` applied.
+ """
         layer = elem_find_first(geom_elem, elem_id)
         if layer is None:
             return
@@ -807,17 +1190,17 @@ class FBXInterpreter:
     def extract_skin(self) -> FBXSkinData:
         """Extract skinning data from ALL mesh geometries (merged).
 
-        Per-face-corner expansion (port of ):
-        - Clusters are resolved to skeleton bones via their linked Model
-          (``bone_node``), NOT cluster list position (spec: cluster order is
-          not guaranteed to match bone order).
-        - Per-VERTEX weights are accumulated from clusters (weight → float32
-          + %.9g to match ufbx JSON), sorted descending (
-          stable sort), capped at 4, then expanded per-face-corner via the
-          mesh's corner→vertex mapping.
-        - Weights normalized to 8-bit sum 255 (round, first element absorbs
-          the rounding diff) — identical to ufbx_adapter.extract_skin.
-        """
+ Per-face-corner expansion (port of fbx_to_json.c:184-217):
+ - Clusters are resolved to skeleton bones via their linked Model
+ (``bone_node``), NOT cluster list position (spec: cluster order is
+ not guaranteed to match bone order).
+ - Per-VERTEX weights are accumulated from clusters (weight → float32
+ + %.9g to match ufbx JSON), sorted descending (ufbx.c:19349-19351
+ stable sort), capped at 4, then expanded per-face-corner via the
+ mesh's corner→vertex mapping.
+ - Weights normalized to 8-bit sum 255 (round, first element absorbs
+ the rounding diff) — identical to ufbx_adapter.extract_skin.
+ """
         skin_data = FBXSkinData()
 
         if not hasattr(self, '_mesh_geom_info'):
@@ -825,6 +1208,18 @@ class FBXInterpreter:
         if not hasattr(self, '_skeleton') or not hasattr(self, '_bone_name_to_idx'):
             self.extract_skeleton()
         bone_uid_to_idx: Dict[int, int] = getattr(self, '_bone_name_to_idx', {})
+
+        # 2026-10-11 per-face-corner mat_id. extract_mesh appends exactly
+        # len(corner_vertices) entries per geometry in _mesh_geom_info order, and
+        # extract_mesh's positions are the reference length, so a length match is
+        # the whole correctness condition. Mismatch → drop silently back to the
+        # single-material path rather than mis-bind vertices to the wrong material.
+        _mids = getattr(self, '_mesh_mat_ids', None)
+        if _mids and len(_mids) == len(self._mesh_data.positions):
+            skin_data.mat_ids = list(_mids)
+        elif _mids:
+            print(f"[fbx] WARNING: mat_ids length {len(_mids)} != corner count "
+                  f"{len(self._mesh_data.positions)}; falling back to single material")
 
         for info in self._mesh_geom_info:
             geom_uid = info['uid']
@@ -870,7 +1265,7 @@ class FBXInterpreter:
                         elif src in local_cluster_set and dst in bone_uid_to_idx:
                             cluster_to_bone[src] = bone_uid_to_idx[dst]
 
-            # Per-vertex weights in cluster order 
+            # Per-vertex weights in cluster order (ufbx.c:21936-21948)
             per_vertex: List[List[Tuple[int, float]]] = [[] for _ in range(vert_count)]
             for ci, cluster_uid in enumerate(local_clusters):
                 bone_idx = cluster_to_bone.get(cluster_uid)
@@ -889,7 +1284,7 @@ class FBXInterpreter:
                     if vi < vert_count and w > 0:
                         per_vertex[vi].append((bone_idx, w))
 
-            # Sort descending (stable, ) then expand per-corner
+            # Sort descending (stable, ufbx.c:19349-19351) then expand per-corner
             for vi in range(vert_count):
                 per_vertex[vi].sort(key=lambda x: -x[1])
 
@@ -927,10 +1322,10 @@ class FBXInterpreter:
     def extract_animation(self) -> FBXAnimation:
         """Extract animation curves from FBX (legacy linear sampling).
 
-        Kept for backward compatibility. The BSA pipeline uses
-        ``fbx_reader.fbx_evaluate.extract_evaluated_frames`` instead (cubic +
-        AUTO tangent + PreRotation evaluation, see fbx-evaluate module).
-        """
+ Kept for backward compatibility. The BSA pipeline uses
+ ``fbx_reader.fbx_evaluate.extract_evaluated_frames`` instead (cubic +
+ AUTO tangent + PreRotation evaluation, see fbx-evaluate module).
+ """
         anim = FBXAnimation()
 
         # Find AnimationStack
@@ -1064,8 +1459,8 @@ class FBXInterpreter:
     def get_parents(self, uid: int) -> List[int]:
         """Get parent UUIDs of a node via OO connections.
 
-        In FBX OO connections: (OO, child, parent). src=child, dst=parent.
-        """
+ In FBX OO connections: (OO, child, parent). src=child, dst=parent.
+ """
         parents = []
         for ctype, src, dst, prop in self._connections:
             if ctype == "OO" and src == uid:
@@ -1079,9 +1474,9 @@ class FBXInterpreter:
     def get_children(self, uid: int) -> List[int]:
         """Get child UUIDs of a node via OO and OP connections.
 
-        In FBX connections: (OO/OP, child, parent). src=child, dst=parent.
-        AnimationCurve → AnimationCurveNode is OP, else OO.
-        """
+ In FBX connections: (OO/OP, child, parent). src=child, dst=parent.
+ AnimationCurve → AnimationCurveNode is OP, else OO.
+ """
         children = []
         for ctype, src, dst, prop in self._connections:
             if dst == uid:
@@ -1115,9 +1510,9 @@ def elem_name(elem):
 def _model_class(elem):
     """Backward-compat: return the model class string (e.g. b'LimbNode').
 
-    Uses props[2] directly (e.g. b'LimbNode', b'Mesh', b'Null'),
-    NOT the embedded class in props[1] (which is 'Model' for all Model nodes).
-    """
+ Uses props[2] directly (e.g. b'LimbNode', b'Mesh', b'Null'),
+ NOT the embedded class in props[1] (which is 'Model' for all Model nodes).
+ """
     if elem is not None and elem.props and len(elem.props) >= 3:
         cls = elem.props[2]
         if isinstance(cls, bytes):

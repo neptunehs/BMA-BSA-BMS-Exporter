@@ -4,11 +4,11 @@ i18n — 三语（中文 / English / Русский）字符串表 + 运行时�
 
 纯标准库（locale），无外部依赖。供 gui_convert.py / gui_bma_edit.py 使用：
 
-    from i18n import L, lang, LANGUAGES, LANGUAGE_NAMES
+ from i18n import L, lang, LANGUAGES, LANGUAGE_NAMES
 
-    label = ttk.Label(main, text=L("lbl_bma_fbx"))
-    ...
-    lang.set("en")            # 运行时切换（触发已注册的回调刷新界面文本）
+ label = ttk.Label(main, text=L("lbl_bma_fbx"))
+...
+ lang.set("en") # 运行时切换（触发已注册的回调刷新界面文本）
 
 默认语言跟随系统 locale：zh → 中文；ru → 俄文；其他 → 英文。
 locale 按 "_" 前段匹配（zh_CN.UTF-8 / ru_RU.cp1251 等带编码后缀的情况）。
@@ -316,8 +316,121 @@ STRINGS: dict = {
 }
 
 
+STRINGS["zh"].update({
+    "lbl_pbr_policy": "材质族怎么选:",
+    "hint_pbr_policy": "auto=按源贴图自动选族（推荐）/ normal=保留法线 / spec=合成高光掩膜 / diffuse=只写 diffuse",
+    "lbl_two_sided": "双面渲染:",
+    "hint_two_sided": "auto=跟随源文件 / on / off（写 57B 头 +0x20 bit0）",
+    "frame_advanced": "高级选项",
+    "lbl_up_axis": "模型朝上轴:",
+    "hint_up_axis": "auto = 自动判断（Mixamo 用 y）",
+    "chk_diffuse_mat": "无高光贴图时使用简化材质",
+    "chk_merge_materials": "把所有材质合并成一个",
+    "chk_no_partition": "关闭身体分区",
+    "hint_no_partition": "仅在骨骼不多时使用",
+    "lbl_auto_scale": "自动缩放参考 BMA:",
+    "hint_auto_scale": "按参考模型的头高计算缩放；留空则用 game-scale",
+    "lbl_auto_scale_factor": "动画缩放倍数:",
+    "lbl_ground_y": "地面对齐 Y:",
+    "hint_ground_y": "留空 = 不调整",
+    "frame_graft": "部件嫁接（可选）",
+    "lbl_graft_json": "嫁接 JSON:",
+    "lbl_part_bma": "部件来源 BMA:",
+    "lbl_attach_bone": "挂载到骨骼:",
+    "hint_attach_bone": "留空 = 自动匹配",
+    "lbl_part_offset": "位置微调 XYZ:",
+    "lbl_part_rotate": "旋转微调 XYZ（度）:",
+    "hint_part_transform": "游戏单位",
+    "chk_allow_no_part": "找不到部件时仍导出模型",
+    "hint_allow_no_part": "默认会报错停止",
+    "dlg_auto_ref_title": "选择参考 BMA",
+    "dlg_graft_title": "选择嫁接 JSON",
+    "dlg_part_bma_title": "选择部件 BMA",
+    "warn_auto_ref_not_found": "找不到参考 BMA：{path}",
+    "warn_graft_not_found": "找不到嫁接 JSON：{path}",
+    "ft_json": "JSON 文件",
+    "log_cms_scale": "碰撞网格使用自动缩放 game-scale：{gs:.4f}",
+    "warn_cms_scale": "无法计算碰撞网格缩放（{err}），改用 game-scale 字段。",
+    "warn_cms_ground": "碰撞网格不应用地面对齐 Y 偏移；请在游戏内/编辑器里单独检查碰撞盒高度。",
+})
+STRINGS["en"].update({
+    "lbl_pbr_policy": "Material family:",
+    "hint_pbr_policy": "auto = derive from the source maps (recommended) / normal = keep the normal map / spec = synthesize a spec mask / diffuse = write k_diffuse only",
+    "lbl_two_sided": "Double-sided:",
+    "hint_two_sided": "auto = follow the source / on / off (57 B header +0x20 bit0)",
+    "frame_advanced": "Advanced options",
+    "lbl_up_axis": "Up axis:",
+    "hint_up_axis": "auto detects it (Mixamo uses y)",
+    "chk_diffuse_mat": "Use the simple material when there is no specular map",
+    "chk_merge_materials": "Merge all materials into one",
+    "chk_no_partition": "Disable body-region splitting",
+    "hint_no_partition": "Only for models with few bones",
+    "lbl_auto_scale": "Auto-scale reference BMA:",
+    "hint_auto_scale": "Matches the reference model's head height; blank = use game-scale",
+    "lbl_auto_scale_factor": "Animation scale factor:",
+    "lbl_ground_y": "Ground Y offset:",
+    "hint_ground_y": "blank = keep as-is",
+    "frame_graft": "Part grafting (optional)",
+    "lbl_graft_json": "Graft JSON:",
+    "lbl_part_bma": "Source BMA for the part:",
+    "lbl_attach_bone": "Attach to bone:",
+    "hint_attach_bone": "blank = automatic matching",
+    "lbl_part_offset": "Offset XYZ:",
+    "lbl_part_rotate": "Rotation XYZ (degrees):",
+    "hint_part_transform": "in game units",
+    "chk_allow_no_part": "Export even when no part is found",
+    "hint_allow_no_part": "default stops with an error",
+    "dlg_auto_ref_title": "Choose reference BMA",
+    "dlg_graft_title": "Choose graft JSON",
+    "dlg_part_bma_title": "Choose part BMA",
+    "warn_auto_ref_not_found": "Reference BMA not found: {path}",
+    "warn_graft_not_found": "Graft JSON not found: {path}",
+    "ft_json": "JSON files",
+    "log_cms_scale": "Collision mesh uses the auto-scale game-scale: {gs:.4f}",
+    "warn_cms_scale": "Could not compute the collision scale ({err}); using the game-scale field.",
+    "warn_cms_ground": "The collision mesh does not apply the ground-Y shift; check the collision height separately.",
+})
+STRINGS["ru"].update({
+    "lbl_pbr_policy": "Семейство материала:",
+    "hint_pbr_policy": "auto — по картам источника (рекомендуется) / normal — сохранить нормаль / spec — синтезировать маску бликов / diffuse — только k_diffuse",
+    "lbl_two_sided": "Двусторонний рендер:",
+    "hint_two_sided": "auto = как в источнике / on / off (заголовок 57 B, +0x20 bit0)",
+    "frame_advanced": "Дополнительные параметры",
+    "lbl_up_axis": "Ось «вверх»:",
+    "hint_up_axis": "auto — автоопределение (для Mixamo нужна y)",
+    "chk_diffuse_mat": "Упрощённый материал при отсутствии карты бликов",
+    "chk_merge_materials": "Объединить все материалы в один",
+    "chk_no_partition": "Отключить разбиение по частям тела",
+    "hint_no_partition": "Только для моделей с небольшим числом костей",
+    "lbl_auto_scale": "Опорный BMA для авто-масштаба:",
+    "hint_auto_scale": "Подгоняет высоту головы по опорной модели; пусто = game-scale",
+    "lbl_auto_scale_factor": "Коэффициент масштаба анимации:",
+    "lbl_ground_y": "Смещение по Y (земля):",
+    "hint_ground_y": "пусто = не менять",
+    "frame_graft": "Присоединение частей (необязательно)",
+    "lbl_graft_json": "JSON присоединения:",
+    "lbl_part_bma": "Исходный BMA детали:",
+    "lbl_attach_bone": "Кость крепления:",
+    "hint_attach_bone": "пусто = автоподбор",
+    "lbl_part_offset": "Смещение XYZ:",
+    "lbl_part_rotate": "Поворот XYZ (градусы):",
+    "hint_part_transform": "в игровых единицах",
+    "chk_allow_no_part": "Экспортировать, даже если деталь не найдена",
+    "hint_allow_no_part": "по умолчанию это ошибка",
+    "dlg_auto_ref_title": "Выберите опорный BMA",
+    "dlg_graft_title": "Выберите JSON присоединения",
+    "dlg_part_bma_title": "Выберите BMA детали",
+    "warn_auto_ref_not_found": "Опорный BMA не найден: {path}",
+    "warn_graft_not_found": "JSON присоединения не найден: {path}",
+    "ft_json": "Файлы JSON",
+    "log_cms_scale": "Для сетки столкновений используется авто-масштаб game-scale: {gs:.4f}",
+    "warn_cms_scale": "Не удалось вычислить масштаб сетки столкновений ({err}); используется поле game-scale.",
+    "warn_cms_ground": "Смещение по Y (земля) не применяется к сетке столкновений; проверьте её высоту отдельно.",
+})
+
+
 class Lang:
-    """持有当前语言，提供 t() 取词与 set() 切换（通知回调）。"""
+    """持有当前语言，提供 t 取词与 set 切换（通知回调）。"""
 
     def __init__(self) -> None:
         self._lang = detect_language()
@@ -367,10 +480,10 @@ def L(key: str, **kwargs) -> str:
 def apply_font(root, lang_code: str | None = None) -> None:
     """俄语字体兜底：指定含西里尔字母的字体族。
 
-    tkinter 默认字体对西里尔字母支持一般，切换/启动为俄语时显式指定
-    Segoe UI（Windows 自带、含 Cyrillic）。其余语言保持系统默认。
-    仅影响后续创建的控件（option_add），启动前调用一次即可。
-    """
+ tkinter 默认字体对西里尔字母支持一般，切换/启动为俄语时显式指定
+ Segoe UI（Windows 自带、含 Cyrillic）。其余语言保持系统默认。
+ 仅影响后续创建的控件（option_add），启动前调用一次即可。
+ """
     code = lang_code or lang.current
     try:
         if code == "ru":

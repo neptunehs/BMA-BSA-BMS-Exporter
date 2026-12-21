@@ -31,8 +31,8 @@ else:
 
 def get_cpu_count():
     """Get the number of CPUs assigned to the current process if that information is available on this system.
-    If not available, get the total number of CPUs.
-    If the CPU count is indeterminable, it is assumed that there is only 1 cpu available."""
+ If not available, get the total number of CPUs.
+ If the CPU count is indeterminable, it is assumed that there is only 1 cpu available."""
     sched_getaffinity = getattr(os, "sched_getaffinity", None)
     if sched_getaffinity is not None:
         # Return the number of CPUs assigned to the current process.
@@ -43,14 +43,14 @@ def get_cpu_count():
 
 class MultiThreadedTaskConsumer:
     """Helper class that encapsulates everything needed to run a function on separate threads, with a single-threaded
-    fallback if multi-threading is not available.
+ fallback if multi-threading is not available.
 
-    Lower overhead than typical use of ThreadPoolExecutor because no Future objects are returned, which makes this class
-    more suitable to running many smaller tasks.
+ Lower overhead than typical use of ThreadPoolExecutor because no Future objects are returned, which makes this class
+ more suitable to running many smaller tasks.
 
-    As with any threaded parallelization, because of Python's Global Interpreter Lock, only one thread can execute
-    Python code at a time, so threaded parallelization is only useful when the functions used release the GIL, such as
-    many IO related functions."""
+ As with any threaded parallelization, because of Python's Global Interpreter Lock, only one thread can execute
+ Python code at a time, so threaded parallelization is only useful when the functions used release the GIL, such as
+ many IO related functions."""
     # A special task value used to signal task consumer threads to shut down.
     _SHUT_DOWN_THREADS = object()
 
@@ -58,7 +58,7 @@ class MultiThreadedTaskConsumer:
                  "_max_consumer_threads", "_shutting_down", "_max_queue_per_consumer")
 
     def __init__(self, consumer_function, max_consumer_threads, max_queue_per_consumer=5):
-        # It's recommended to use MultiThreadedTaskConsumer.new_cpu_bound_cm() instead of creating new instances
+        # It's recommended to use MultiThreadedTaskConsumer.new_cpu_bound_cm instead of creating new instances
         # directly.
         # __init__ should only be called after checking _MULTITHREADING_ENABLED.
         assert _MULTITHREADING_ENABLED
@@ -85,28 +85,28 @@ class MultiThreadedTaskConsumer:
     @classmethod
     def new_cpu_bound_cm(cls, consumer_function, other_cpu_bound_threads_in_use=1, hard_max_threads=32):
         """Return a context manager that, when entered, returns a wrapper around `consumer_function` that schedules
-        `consumer_function` to be run on a separate thread.
+ `consumer_function` to be run on a separate thread.
 
-        If the system can't use multithreading, then the context manager's returned function will instead be the input
-        `consumer_function` argument, causing tasks to be run immediately on the calling thread.
+ If the system can't use multithreading, then the context manager's returned function will instead be the input
+ `consumer_function` argument, causing tasks to be run immediately on the calling thread.
 
-        When exiting the context manager, it waits for all scheduled tasks to complete and prevents the creation of new
-        tasks, similar to calling ThreadPoolExecutor.shutdown(). For these reasons, the wrapped function should only be
-        called from the thread that entered the context manager, otherwise there is no guarantee that all tasks will get
-        scheduled before the context manager exits.
+ When exiting the context manager, it waits for all scheduled tasks to complete and prevents the creation of new
+ tasks, similar to calling ThreadPoolExecutor.shutdown. For these reasons, the wrapped function should only be
+ called from the thread that entered the context manager, otherwise there is no guarantee that all tasks will get
+ scheduled before the context manager exits.
 
-        Any task that fails with an exception will cause all task consumer threads to stop.
+ Any task that fails with an exception will cause all task consumer threads to stop.
 
-        The maximum number of threads used matches the number of CPUs available up to a maximum of `hard_max_threads`.
-        `hard_max_threads`'s default of 32 matches ThreadPoolExecutor's default behavior.
+ The maximum number of threads used matches the number of CPUs available up to a maximum of `hard_max_threads`.
+ `hard_max_threads`'s default of 32 matches ThreadPoolExecutor's default behavior.
 
-        The maximum number of threads used is decreased by `other_cpu_bound_threads_in_use`. Defaulting to `1`, assuming
-        that the calling thread will also be doing CPU-bound work.
+ The maximum number of threads used is decreased by `other_cpu_bound_threads_in_use`. Defaulting to `1`, assuming
+ that the calling thread will also be doing CPU-bound work.
 
-        Most IO-bound tasks can probably use a ThreadPoolExecutor directly instead because there will typically be fewer
-        tasks and, on average, each individual task will take longer.
-        If needed, `cls.new_cpu_bound_cm(consumer_function, -4)` could be suitable for lots of small IO-bound tasks,
-        because it ensures a minimum of 5 threads, like the default ThreadPoolExecutor."""
+ Most IO-bound tasks can probably use a ThreadPoolExecutor directly instead because there will typically be fewer
+ tasks and, on average, each individual task will take longer.
+ If needed, `cls.new_cpu_bound_cm(consumer_function, -4)` could be suitable for lots of small IO-bound tasks,
+ because it ensures a minimum of 5 threads, like the default ThreadPoolExecutor."""
         if _MULTITHREADING_ENABLED:
             max_threads = get_cpu_count() - other_cpu_bound_threads_in_use
             max_threads = min(max_threads, hard_max_threads)
@@ -117,7 +117,7 @@ class MultiThreadedTaskConsumer:
 
     def _task_consumer_callable(self):
         """Callable that is run by each task consumer thread.
-        Signals the other task consumer threads to stop when stopped intentionally or when an exception occurs."""
+ Signals the other task consumer threads to stop when stopped intentionally or when an exception occurs."""
         try:
             while True:
                 # Blocks until it can get a task.
@@ -138,14 +138,14 @@ class MultiThreadedTaskConsumer:
     def _schedule_task(self, *args):
         """Task consumer threads are only started as tasks are added.
 
-        To mitigate starting lots of threads if many tasks are scheduled in quick succession, new threads are only
-        started if the number of queued tasks grows too large.
+ To mitigate starting lots of threads if many tasks are scheduled in quick succession, new threads are only
+ started if the number of queued tasks grows too large.
 
-        This function is a slight misuse of ThreadPoolExecutor. Normally each task to be scheduled would be submitted
-        through ThreadPoolExecutor.submit, but doing so is noticeably slower for small tasks. We could start new Thread
-        instances manually without using ThreadPoolExecutor, but ThreadPoolExecutor gives us a higher level API for
-        waiting for threads to finish and handling exceptions without having to implement an API using Thread ourselves.
-        """
+ This function is a slight misuse of ThreadPoolExecutor. Normally each task to be scheduled would be submitted
+ through ThreadPoolExecutor.submit, but doing so is noticeably slower for small tasks. We could start new Thread
+ instances manually without using ThreadPoolExecutor, but ThreadPoolExecutor gives us a higher level API for
+ waiting for threads to finish and handling exceptions without having to implement an API using Thread ourselves.
+ """
         if self._shutting_down:
             # Shouldn't occur through normal usage.
             raise RuntimeError("Cannot schedule new tasks after shutdown")
@@ -168,15 +168,15 @@ class MultiThreadedTaskConsumer:
     @contextmanager
     def _wrap_executor_cm(self):
         """Wrap the executor's context manager to instead return self._schedule_task and such that the threads
-        automatically start shutting down before the executor itself starts shutting down."""
-        # .__enter__()
+ automatically start shutting down before the executor itself starts shutting down."""
+        #.__enter__
         # Exiting the context manager of the executor will wait for all threads to finish and prevent new
-        # threads from being created, as if its shutdown() method had been called.
+        # threads from being created, as if its shutdown method had been called.
         with self._executor:
             try:
                 yield self._schedule_task
             finally:
-                # .__exit__()
+                #.__exit__
                 self._shutting_down = True
                 # Signal all consumer threads to finish up and shut down so that the executor can shut down.
                 # When this is run on the same thread that schedules new tasks, this guarantees that no more tasks will
@@ -186,7 +186,7 @@ class MultiThreadedTaskConsumer:
                 # Because `self._executor` was entered with a context manager, it will wait for all the consumer threads
                 # to finish even if we propagate an exception from one of the threads here.
                 for future in self._task_consumer_futures:
-                    # .exception() waits for the future to finish and returns its raised exception or None.
+                    #.exception waits for the future to finish and returns its raised exception or None.
                     ex = future.exception()
                     if ex is not None:
                         # If one of the threads raised an exception, propagate it to the main thread.
