@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Pure-Python reader for King's Bounty: Crossworlds .bms / .bma files.
-Converts to WaveFront OBJ format.
+Converts to WaveFront OBJ (mirrors BmaBms2OBJ.exe behaviour).
 
 Usage:
   python bms_reader.py model.bms [-o output.obj] [--extract-normals] [--flip-v]
@@ -16,7 +16,7 @@ import struct
 import sys
 
 # ── Label Hash ───────────────────────────────────────────────────────
-# Label hash: lowercase char, rotate left by (pos%32), XOR accumulate
+# Engine's label-hash routine: lowercase char, rotate left by (pos%32), XOR accumulate
 
 def label_hash(s: str) -> int:
     h = 0
@@ -26,7 +26,7 @@ def label_hash(s: str) -> int:
         h ^= (ch_lower << rot | ch_lower >> (32 - rot)) & 0xFFFFFFFF
     return h
 
-# ── Section Labels ───────────────────────────────────────────────────
+# ── Section Labels (engine label-verify + label-hash routines) ─────────
 
 # Format
 VERSION_SENTINEL = 0x00040006
@@ -56,6 +56,17 @@ VFMT1_SIZE = 16
 VFMT3_SIZE = 24
 VFMT5_SIZE = 24
 VFMT7_SIZE = 32
+
+# Header flags (the engine's header-flag routine).  bit3 = LAYERED: the vertex
+# and index sections then hold `layers = ((flags & 8) ? 0xB: 0) + 1` = 12 copies
+# (layer 0 = the mesh).  Only layer 0 is decoded; layers 1.11 are skipped and
+# NOT preserved on round-trip.  See "Layered Vertex/Index
+# Arrays (flags bit 3 = 0x08)".
+FLAG_SKINNED  = 0x01
+FLAG_TILED    = 0x02
+FLAG_LAYERED  = 0x08
+FLAG_ADAPTIVE = 0x20000000
+LAYER_BIT_COUNT = 0xB
 
 def to_s16(v: int) -> int:
     return v - 0x10000 if v >= 0x8000 else v
@@ -90,8 +101,13 @@ def read_bms(path: str, strict_verify: bool = False):
 
     flags = struct.unpack("<I", data[pos:pos+4])[0]; pos += 4
     adaptive = bool(flags & 0x20000000)
+    # 2026-10-16 (round 4): flags bit3 = layered -> `layers` copies of the whole
+    # vertex array and of the whole index array; layer 0 is the mesh itself.
+    # Engine: layers = ((flags & 8) ? 0xB : 0) + 1.  Corpus: 242 bit3 files, all .bms, 240 of which
+    # used to fail to parse here.
+    layers = (LAYER_BIT_COUNT if (flags & FLAG_LAYERED) else 0) + 1
 
-    # Default mainscale (non-adaptive files): 512.0.
+    # Engine default (skinned mesh constructor): 512.0.
     # Non-adaptive files do NOT store mainscale in the header.
     mainscale = 512.0
     if adaptive:
@@ -163,9 +179,9 @@ def read_bms(path: str, strict_verify: bool = False):
     assert marker_off >= 0, f"Fragment section label 0x{fragment_label:08X} not found after materials"
 
     # Capture raw material data (for opaque round-trip preservation)
-    # Captured for BOTH BMA and BMS: previously BMS returned b"" here,
-    # which made round-tripping v5 files lose the original material and
-    # caused the game to freeze (v5 files must NOT get v6+ key-value material).
+    # NOTE: captured for BOTH BMA and BMS (2026-08-03). Previously BMS returned
+    # b"" here, which made round-tripping v5 files lose the original material
+    # and caused the game to freeze (v5 files must NOT get v6+ key-value material).
     material_data_raw = data[mat_data_start:marker_off]
 
     # Extract texDiffuse textures
@@ -231,17 +247,45 @@ def read_bms(path: str, strict_verify: bool = False):
         px, py, pz, ps = struct.unpack("<HHHH", raw[off:off+8]); off += 8
         sx, sy, sz = to_s16(px), to_s16(py), to_s16(pz)
 
+        # ── Position decode: chosen by MESH KIND, not by the adaptive flag ──
+        #   skinned .bma (Skeleton2 present): raw = coord * scale
+        #                                     decode = raw / scale
+        #   static  .bms (no Skeleton2)     : raw = (1 + coord) * scale / 2
+        #                                     decode = 2 * raw / scale - 1
+        # The adaptive flag only decides where `scale` comes from:
+        #   ps (per-vertex WORD, == (int)mainscale) or the header mainscale
+        #   (512.0 when the header has no mainscale field).
+        #
+        # 2026-10-16: this was previously branching on `adaptive`, which made
+        # ADAPTIVE .bms files decode as `raw/scale` (half size, +0.5 offset).
+        # Evidence: 85 same-name .bms/.bma twin pairs -- with the .bma side
+        # decoded at `raw/scale`, 36 twins' bounding boxes agree (max|d| <=
+        # 0.05) ONLY under `2*raw/scale - 1` on the .bms side (30 of those are
+        # ADAPTIVE .bms) and 0/85 agree under `raw/scale`; whole-corpus ground
+        # statistics over models/ (2684 files) agree (see
+        # "Adaptive Scaling").
+        # 2026-08-27 (kept): the old shared `*2-1` formula was also wrong for
+        # non-adaptive BMA -- an 88-file bind-alignment scan aligns `packed/ps`
+        # with each file's embedded bind skeleton at median IoU 0.480 (better
+        # in 86/88) while `*2-1` scores 0.018 (better in 0/88).
+        # The scale source (2026-10-25 correction): for ADAPTIVE files the engine
+        # decodes positions with the reciprocal of the header float mainscale and
+        # stores the per-vertex WORD as (short)(int)mainscale, so `ps` is a
+        # TRUNCATED value -- preferring it scales every coordinate by
+        # mainscale/int(mainscale) (measured: 113 of 167 adaptive files in the
+        # tested corpus carry a fractional mainscale; one test model read back
+        # +1.256 over ~298 units while the quantisation step is 0.02).  Only
+        # non-adaptive files, whose header carries no scale field, fall back to
+        # `ps` and then to 512.0.
         if adaptive:
-            # Adaptive: packed = coord * scale, decode = packed / scale
-            # ps is the per-vertex scale (≈ mainscale), mainscale from file header
+            scale = mainscale
+        else:
             scale = ps if ps else mainscale
+        if is_bma:
             dx = sx / scale
             dy = sy / scale
             dz = sz / scale
         else:
-            # Non-adaptive: packed = (coord + 1.0) * 512 * 0.5, ps is always 512
-            # decode = packed * 2.0 / ps - 1.0
-            scale = ps if ps else mainscale
             dx = (sx * 2.0 / scale) - 1.0
             dy = (sy * 2.0 / scale) - 1.0
             dz = (sz * 2.0 / scale) - 1.0
@@ -278,6 +322,12 @@ def read_bms(path: str, strict_verify: bool = False):
             "weights": weights,
         })
 
+    # 2026-10-16 (round 4): skip the remaining vertex layers (flags bit3).  Layers
+    # 1..N-1 follow layer 0 contiguously; span measured = vert_count * fmt_size * 12.
+    # Engine loop bound `v128 * *(this+28)`.
+    if layers > 1:
+        pos += (layers - 1) * vert_count * fmt_size
+
     # MeshIndices section label between vertices and index data
     idx_label = read_label()
     if strict_verify:
@@ -288,12 +338,26 @@ def read_bms(path: str, strict_verify: bool = False):
     idx_count = struct.unpack("<I", data[pos:pos+4])[0]; pos += 4
     indices = list(struct.unpack(f"<{idx_count}H", data[pos:pos+idx_count*2])); pos += idx_count*2
 
+    # 2026-10-16 (round 4): skip the remaining index layers.  Index layer L =
+    # layer 0 words + L * vert_count (measured identity); engine read size
+    # `2 * v128 * v136`.
+    if layers > 1:
+        pos += (layers - 1) * idx_count * 2
+
     # Bones are palette slot indices (no slot→global remap needed; the bone_remap
     # table is applied by the engine at render time, not by the reader).
-    # Convert 84→255 for NO_BONE sentinel consistency.
-    bone_count = len(skeleton) if skeleton else 0
+    # Normalise the NO_BONE sentinel to a single internal value (255).
+    # 2026-10-12: widened from
+    # `b == 84` to `b > 15` -- the vertex byte is a SLOT index, so a live lane
+    # is always 0-15.  The 806-file models/ census shows only TWO pad values --
+    # 0x54 (88.43 %) and 0xFF (11.57 %); the 0x10 pad previously cited here came
+    # from atoms/, which is NOT an original-game corpus, so it is NOT engine
+    # behaviour.  Widening `== 84` to
+    # `> 15` is a ROBUSTNESS GENERALISATION, not a fix: on all 806 files the
+    # old rule already mapped both real pads to 255.  The census still proves
+    # no weighted lane ever carries a byte > 15.
     for vi in range(len(verts)):
-        verts[vi]['bones'] = [255 if b == 84 else b for b in verts[vi]['bones']]
+        verts[vi]['bones'] = [255 if b > 15 else b for b in verts[vi]['bones']]
 
     # ── Trailing data (BMA: MeshBoneBoxes tail, preserve opaque) ───
     trailing_data_raw = data[pos:] if is_bma and pos < len(data) else b""
@@ -315,7 +379,11 @@ def read_bms(path: str, strict_verify: bool = False):
                 if label_vb == LABEL_SHADOW_VERTEX_BUF:
                     sv_count = struct.unpack("<I", data[pos:pos+4])[0]; pos += 4
                     for _ in range(sv_count):
-                        sv = struct.unpack("<hhhh", data[pos:pos+8]); pos += 8
+                        # 2026-10-16 (round 4): the engine shadow vertex record is
+                        # 12 bytes, not 8: the engine reads 12 there
+                        # (`read(...,12)`, `*(_WORD *)(v72 + 6) = (int)mainscale`,
+                        # `v72 += 12`).  Reads x,y,z,w then advances 12.
+                        sv = struct.unpack("<hhhh", data[pos:pos+8]); pos += 12
                         shadow_verts.append(sv)
 
     return {
@@ -323,6 +391,7 @@ def read_bms(path: str, strict_verify: bool = False):
         "flags": flags,
         "is_bma": is_bma,
         "adaptive": adaptive,
+        "layers": layers,
         "mainscale": mainscale,
         "tex_names": tex_names,
         "groups": groups,
@@ -395,12 +464,14 @@ def write_obj(mesh, dst: str, extract_normals: bool = True, flip_v: bool = True,
 
 def write_alpha_json(mesh, dst_json: str) -> None:
     """
-    Write the companion α JSON file for BMA roundtrip.
+    Write the companion α JSON file for BMA/BMS roundtrip (2026-08-03:
+    BMS now supported too — the JSON preserves material_data for v5 files).
 
     Preserves all data not representable in OBJ:
-      - skeleton (bone hierarchy, matrices, bounding spheres)
-      - per-vertex bone indices and weights
-      - fragment bone remap tables
+      - skeleton (bone hierarchy, matrices, bounding spheres)  [BMA only]
+      - per-vertex bone indices and weights                   [BMA only]
+      - fragment bone remap tables                            [BMA only]
+      - raw material-section bytes (material_data)            [BOTH BMA and BMS]
       - version, flags, and mainscale
     """
     # ── Build bone entries ────────────────────────────────────────
@@ -471,8 +542,9 @@ def main():
     parser.add_argument("--no-materials", action="store_true",
                         help="Skip material extraction")
     parser.add_argument("--alpha", action="store_true", default=None,
-                        help="Write companion α JSON for BMA roundtrip "
-                             "(default: auto for BMA, off for BMS)")
+                        help="Write companion α JSON for roundtrip "
+                             "(default: auto for BMA, off for BMS; "
+                             "BMS JSON preserves material_data for v5 files)")
     args = parser.parse_args()
 
     if not os.path.isfile(args.input):
@@ -499,8 +571,8 @@ def main():
               extract_materials=not args.no_materials)
     print(f"[ok] Wrote {dst}")
 
-    # Write companion JSON for BMA (and BMS — the JSON preserves the original
-    # v5 fixed-structure material via material_data)
+    # Write companion JSON for BMA (and BMS since 2026-08-03 — BMS alpha JSON
+    # preserves the original v5 fixed-structure material via material_data).
     do_alpha = args.alpha if args.alpha is not None else mesh["is_bma"]
     if do_alpha:
         dst_json = os.path.splitext(dst)[0] + ".json"

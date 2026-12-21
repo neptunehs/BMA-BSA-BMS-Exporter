@@ -18,7 +18,7 @@ Blender 导入/导出会丢 GLB extras，但不会碰 sidecar 文件，适合 Bl
 0.75，BSA 平移同样按米制输出）与 fps（默认 30），全部传给 bma_to_glb.py。
 贴图只引用名字（images.uri = <tex>.dds），不打包字节。
 
-subprocess 调 gui/ 内 bma_to_glb.py，捕获 stdout/stderr；转换在后台线程执行，
+subprocess 调 lib/ 内 bma_to_glb.py，捕获 stdout/stderr；转换在后台线程执行，
 完成后回主线程更新状态。
 
 界面三语（中文 / English / Русский）：顶部语言下拉框切换即时生效；
@@ -33,13 +33,23 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-# 允许从 gui/ 目录直接运行
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# ---- lib/ bootstrap (gui toolset layout convention) ------------------
+# Self-contained by construction: every support module ships inside lib/
+# next to this file. A missing lib/ is a broken release, so it fails loudly
+# instead of silently importing a same-named module from somewhere else.
+TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+LIB_DIR = os.path.join(TOOL_DIR, "lib")
+if os.path.isdir(LIB_DIR):
+    sys.path.insert(0, LIB_DIR)
+else:
+    raise SystemExit(
+        "lib/ must sit next to %s (self-contained release layout)"
+        % os.path.basename(os.path.abspath(__file__)))
 
 from bms_reader import read_bms
 from i18n import L, LANGUAGE_NAMES, LANGUAGES, apply_font, lang
 
-GUI_DIR = os.path.dirname(os.path.abspath(__file__))
+GUI_DIR = LIB_DIR
 
 
 class ConvertApp:
@@ -422,14 +432,14 @@ class ConvertApp:
                 exp_params=True, exp_mode="extras"):
         """后台线程：逐对（BSA → GLB）导出；勾选"一并导出无动画"时再额外导出 T-pose。
 
-        无任何匹配 BSA 时始终导出一次 T-pose（原行为不变）；有 BSA 且勾选
-        "一并导出无动画（T-pose）"时，除逐 BSA 带动画的 GLB 外额外输出
-        <bma基名>.glb（不带 --bsa）。
+ 无任何匹配 BSA 时始终导出一次 T-pose（原行为不变）；有 BSA 且勾选
+ "一并导出无动画（T-pose）"时，除逐 BSA 带动画的 GLB 外额外输出
+ <bma基名>.glb（不带 --bsa）。
 
-        材质参数载体（R8.6）：exp_params 不勾 → 传 --no-extras（现逻辑）；
-        勾选 + extras → 写 GLB extras（不加参数）；勾选 + json → 每个 GLB
-        旁生成 <glb基名>.gameMaterial.json 并传 --game-material-json。
-        """
+ 材质参数载体（R8.6）：exp_params 不勾 → 传 --no-extras（现逻辑）；
+ 勾选 + extras → 写 GLB extras（不加参数）；勾选 + json → 每个 GLB
+ 旁生成 <glb基名>.gameMaterial.json 并传 --game-material-json。
+ """
         try:
             base_args = ["--fps", str(fps),
                          "--game-scale", str(gs),
@@ -489,7 +499,7 @@ class ConvertApp:
             self._busy = False
 
     def _run_pipeline(self, cmd) -> tuple:
-        """运行 gui/ 内 pipeline 脚本，返回 (exit_code, 输出文本)。"""
+        """运行 lib/ 内 pipeline 脚本，返回 (exit_code, 输出文本)。"""
         try:
             result = subprocess.run(
                 [sys.executable] + cmd,

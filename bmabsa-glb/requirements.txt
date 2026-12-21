@@ -1,0 +1,8 @@
+# BMA/BSA -> GLB -- runtime dependencies
+#
+# Install:  python -m pip install -r requirements.txt
+#
+# The exporter is pure standard library: struct, json, math, os, sys,
+# argparse, tkinter.  Nothing else is required.
+
+# (no third-party packages)

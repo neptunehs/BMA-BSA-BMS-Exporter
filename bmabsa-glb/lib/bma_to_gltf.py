@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """
-BMA to glTF converter - generates .gltf (JSON) + .bin files from BMA+BSA.
+BMA to glTF converter - generates.gltf (JSON) +.bin files from BMA+BSA.
 
-Verbatim conversion convention (glTF Conversion Conventions, 2026-07-19):
-  - Vertices/normals written RAW (no inv Ry180) - stored values are written
-    as-is, no coordinate transformation.
-  - IBM = BMA 16 floats as-is (no x75) - row-major flat reinterpreted as
-    glTF column-major = exact transpose; game P = bind x world_anim
-    (row-vector) <=> glTF jointWorld x IBM = P^T.  Verified numerically
-    2026-07-19 on imp.bma: |P^T - jointWorld x IBM| = 0.0 for all 57
-    non-root bones (frame 50).
-  - Animation translation/quaternion written RAW.
-  - JOINTS_0 = slot->global via per-group bone_remap + vert->group map.
-  - Rest pose = bind pose from inv(IBM) hierarchy chain, emitted as node
-    TRS (glTF 2.0 forbids node "matrix" together with animated TRS).
+Verbatim conversion convention (spec: 
+"glTF Conversion Conventions", 2026-07-19):
+ - Vertices/normals written RAW (no inv Ry180) - engine reads vertex data
+ RAW (the engine). 2026-08-05: POSITION uses **render space**
+ (non-adaptive ``(v+1)/2`` — engine renders raw/mainscale, bms_reader
+ decodes sx*2/512−1; task 08-05-fix-blender-skinning-bind-transform).
+ - IBM = BMA 16 floats as-is (no x75) - row-major flat reinterpreted as
+ glTF column-major = exact transpose; engine P = bind x world_anim
+ (row-vector, the original binary) <=> glTF
+ jointWorld x IBM = P^T. Verified numerically 2026-07-19 on imp.bma:
+ |P^T - jointWorld x IBM| = 0.0 for all 57 non-root bones (frame 50).
+ - Animation translation/quaternion written RAW.
+ - JOINTS_0 = slot->global via per-group bone_remap + vert->group map.
+ - Rest pose = bind pose from inv(IBM) hierarchy chain, emitted as node
+ TRS (glTF 2.0 forbids node "matrix" together with animated TRS).
 
 Usage:
-  python bma_to_gltf.py models/imp.bma output/imp.gltf
-  python bma_to_gltf.py models/imp.bma output/imp.gltf --bsa animation/imp_idle.bsa
+ python bma_to_gltf.py models/imp.bma output/imp.gltf
+ python bma_to_gltf.py models/imp.bma output/imp.gltf --bsa animation/imp_idle.bsa
 """
 import json
 import math
@@ -58,10 +61,10 @@ def _mat3_mul_vec(m: List[float], v: List[float]) -> List[float]:
 def _mat3_to_quat(m: List[float]) -> Tuple[float, float, float, float]:
     """Stable mat3->quat (Shepperd's 4-branch), column-vector convention.
 
-    Returns (x, y, z, w) - glTF rotation order.  Input must be (near-)
-    orthonormal; bind rotations in original game files are orthonormal
-    to ~1e-6 (verified 2026-07-19 on imp.bma).
-    """
+ Returns (x, y, z, w) - glTF rotation order. Input must be (near-)
+ orthonormal; bind rotations in original game files are orthonormal
+ to ~1e-6 (verified 2026-07-19 on imp.bma).
+ """
     m00, m01, m02 = m[0], m[1], m[2]
     m10, m11, m12 = m[3], m[4], m[5]
     m20, m21, m22 = m[6], m[7], m[8]
@@ -98,10 +101,10 @@ def _mat3_to_quat(m: List[float]) -> Tuple[float, float, float, float]:
 def _build_vert_to_group_map(indices: List[int], groups_list: list,
                              vert_count: int) -> List[int]:
     """Per-vertex -> first group that references it (port of
-    bma_writer._build_vert_to_group_map, adapted for bms_reader tuple
-    groups: (vfmt, mat_id, idx_off, idx_sz, vert_off, bones_per_vert,
-    bone_remap)).
-    """
+ bma_writer._build_vert_to_group_map, adapted for bms_reader tuple
+ groups: (vfmt, mat_id, idx_off, idx_sz, vert_off, bones_per_vert,
+ bone_remap)).
+ """
     if not groups_list:
         return [0] * vert_count
     group_vert_sets = []
@@ -238,29 +241,29 @@ class BmaToGltf:
     def _build_skeleton(self):
         """Build node hierarchy for bones (verbatim convention).
 
-        IBM verbatim = BMA 16 floats as-is.  BMA row-major flat
-        [m0..m15] reinterpreted as glTF column-major = exact transpose:
-        glTF IBM_math = B^T (transpose of the stored bind matrix).
-        Game P = bind x world_anim (row-vector, child-first world =
-        local x world_parent) <=> glTF jointWorld x IBM = P^T.  No /75,
-        no axis rotation - verified numerically 2026-07-19 (imp.bma:
-        error 0.0, 57 bones).
+ IBM verbatim = BMA 16 floats as-is. BMA row-major flat
+ [m0..m15] reinterpreted as glTF column-major = exact transpose:
+ glTF IBM_math = B_eng^T (engine bind read RAW at the engine,
+ the original binary). Engine P = bind x world_anim (row-vector,
+ child-first world = local x world_parent, the original binary)
+ <=> glTF jointWorld x IBM = P^T. No /75, no axis rotation -
+ verified numerically 2026-07-19 (imp.bma: error 0.0, 57 bones).
 
-        Rest pose = bind pose from inv(IBM) chain, emitted as node TRS
-        (glTF 2.0 forbids node "matrix" + animated TRS on the same node):
-          jointWorld_i = inverse(IBM_i) = [R^T | -R^T.t]  (3x3 orthonormal)
-          local_i = inv(jointWorld_parent) x jointWorld_i (column-vector)
-          root bones (parent < 0): local_i = jointWorld_i
-        """
+ Rest pose = bind pose from inv(IBM) chain, emitted as node TRS
+ (glTF 2.0 forbids node "matrix" + animated TRS on the same node):
+ jointWorld_i = inverse(IBM_i) = [R^T | -R^T.t] (3x3 orthonormal)
+ local_i = inv(jointWorld_parent) x jointWorld_i (column-vector)
+ root bones (parent < 0): local_i = jointWorld_i
+ """
         skel = self._mesh["skeleton"]
         self._bone_list = skel
         self._bone_node_indices = []
 
         # jointWorld per bone: R (9 floats row-major) + t (3 floats).
         # IBM_i (glTF math) = B_eng^T with translation (m12,m13,m14) in the
-        # last column.  inverse([R|t]) = [R^T | -R^T.t]:
-        #   R_jw = (B_eng^T 3x3)^T = B_eng 3x3 (rows of stored matrix)
-        #   t_jw = -(B_eng 3x3) . (m12,m13,m14)
+        # last column. inverse([R|t]) = [R^T | -R^T.t]:
+        # R_jw = (B_eng^T 3x3)^T = B_eng 3x3 (rows of stored matrix)
+        # t_jw = -(B_eng 3x3). (m12,m13,m14)
         jw_rot: List[List[float]] = []
         jw_pos: List[List[float]] = []
         for bdata in skel:
@@ -283,7 +286,7 @@ class BmaToGltf:
                 rp_t = _mat3_transpose(rp)
                 # local_R = R_parent^T x R_child (column-vector composition)
                 lr = _mat3_mul(rp_t, rc)
-                # local_t = R_parent^T . (t_child - t_parent)
+                # local_t = R_parent^T. (t_child - t_parent)
                 lt = _mat3_mul_vec(rp_t, [tc[0] - tp[0], tc[1] - tp[1],
                                           tc[2] - tp[2]])
             else:
@@ -322,11 +325,11 @@ class BmaToGltf:
         if not verts or not indices:
             return
 
-        # --- Vertex positions (float3, verbatim - stored values as-is) ---
-        # 2026-08-05: bms_reader decodes NON-adaptive verts as sx*2/512−1,
-        # but the engine renders raw/mainscale.  v_render = (v_decode+1)/2.
-        # Without this the mesh shifts off the skeleton for original
-        # non-adaptive files (皮骨分离 + 手部错位).
+        # --- Vertex positions (float3, verbatim - engine reads RAW, the engine) ---
+        # 2026-08-05 (engine-skinning-formula research): bms_reader decodes
+        # NON-adaptive verts as sx*2/512−1, but engine renders raw/mainscale.
+        # v_render = (v_decode+1)/2. Without this the mesh shifts off the
+        # skeleton for original non-adaptive files (皮骨分离 + 手部错位).
         pos_flat = []
         non_adaptive = not bool(self._mesh.get("adaptive", True))
         for v in verts:
@@ -365,11 +368,11 @@ class BmaToGltf:
 
         # --- Skin joints (ubyte4) + weights (float4) ---
         # Vertex bones from bms_reader are palette SLOT indices (0-15 per
-        # group, 255 = NO_BONE after 84->255 conversion).  glTF JOINTS_0
+        # group, 255 = NO_BONE after 84->255 conversion). glTF JOINTS_0
         # must index into the skin's GLOBAL joints array, so convert
         # slot->global via each vertex's group bone_remap table.
         # (bms_reader groups are tuples: (vfmt, mat_id, idx_off, idx_sz,
-        #  vert_off, bones_per_vert, bone_remap).)
+        # vert_off, bones_per_vert, bone_remap).)
         groups_list = self._mesh.get("groups") or []
         indices_flat = self._mesh.get("indices") or []
         vert_to_group = _build_vert_to_group_map(indices_flat, groups_list,
@@ -538,9 +541,8 @@ class BmaToGltf:
                 # The glTF node local transform = transpose of the engine
                 # D3D local matrix built from the same (pos, quat) values -
                 # verbatim TRS in glTF's column-vector convention yields
-                # exactly that transpose (see the "glTF Conversion
-                # Conventions" section for the derivation + 0.0-error
-                # verification).
+                # exactly that transpose ( "glTF Conversion
+                # Conventions" for the derivation + 0.0-error verification).
                 trans.extend([pos[0], pos[1], pos[2]])
 
                 # Quaternion: (x, y, z, w) - glTF uses (x, y, z, w) too
@@ -593,7 +595,7 @@ class BmaToGltf:
             })
 
     def write(self, path: str):
-        """Write glTF file and associated .bin."""
+        """Write glTF file and associated.bin."""
         self._build_skeleton()
         self._build_mesh()
         self._build_animation()
@@ -626,13 +628,13 @@ class BmaToGltf:
         if self._animations:
             root["animations"] = self._animations
 
-        # Write .bin file
+        # Write.bin file
         base = os.path.splitext(path)[0]
         bin_path = base + ".bin"
         with open(bin_path, "wb") as f:
             f.write(self._buffer_data)
 
-        # Write .gltf with buffer reference
+        # Write.gltf with buffer reference
         root["buffers"] = [{"uri": os.path.basename(bin_path), "byteLength": len(self._buffer_data)}]
         with open(path, "w", encoding="utf-8") as f:
             json.dump(root, f, indent=2, ensure_ascii=False)
