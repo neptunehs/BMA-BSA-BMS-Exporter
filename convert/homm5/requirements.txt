@@ -1,0 +1,3 @@
+# HoMM5 -> KB conversion GUI runtime dependencies
+# The GUI shell itself is pure stdlib; the vendored conversion tools use numpy.
+numpy>=1.21

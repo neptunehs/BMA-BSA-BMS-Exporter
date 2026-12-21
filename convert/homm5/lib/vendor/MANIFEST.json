@@ -1,0 +1,270 @@
+{
+ "schema_version": 1,
+ "generator": "gui/convert/homm5/sync_lib.py",
+ "repo_root": "D:\\bmabms2obj",
+ "layout": [
+  "homm5/tools",
+  "scripts"
+ ],
+ "seeds": [
+  "xdb",
+  "inventory",
+  "prune_extract",
+  "restore_pruned_docs",
+  "pak_io",
+  "geom_to_bma",
+  "geom_to_bms",
+  "gr2_to_bsa",
+  "gr2",
+  "geometry",
+  "kbmath",
+  "fetch_textures",
+  "batch_convert",
+  "build_delivery",
+  "verify_output",
+  "build_cms",
+  "rebuild_bsa_boxes",
+  "cms_writer",
+  "cms_reader",
+  "bsa_anim_boxes",
+  "bsa_io",
+  "bms_reader",
+  "bms_writer",
+  "dds_decoder",
+  "png2dds",
+  "dds_dxt1_compress",
+  "emit_delivery_docs",
+  "emit_manual_steps",
+  "alpha_blend_align",
+  "rename_space_textures",
+  "texture_alpha",
+  "plan_batch",
+  "report"
+ ],
+ "modules": 37,
+ "count": 37,
+ "files": [
+  {
+   "module": "alpha_blend_align",
+   "source": "homm5/tools/alpha_blend_align.py",
+   "sha256": "b4a48856c61e33951237fcd32c5b0cacfed5cb03fcdc2f66796348c0cee07d74",
+   "bytes": 10659
+  },
+  {
+   "module": "batch_convert",
+   "source": "homm5/tools/batch_convert.py",
+   "sha256": "a4da95e542b80b4af8d0df83cbceb956bcba98ba678b51bcddfaaf5abaee445b",
+   "bytes": 26791
+  },
+  {
+   "module": "bma_writer",
+   "source": "scripts/bma_writer.py",
+   "sha256": "30922e52ba7f826d21b855d230af9c9dcb77d5bf01416b91028e1f8cdf4f932b",
+   "bytes": 112970
+  },
+  {
+   "module": "bms_reader",
+   "source": "scripts/bms_reader.py",
+   "sha256": "1f6f8f3d51c212b2270a9f504a60ae5ce575584e0563eb8d6e1d0aca3e8c6dd0",
+   "bytes": 28184
+  },
+  {
+   "module": "bms_writer",
+   "source": "scripts/bms_writer.py",
+   "sha256": "f5d072a3fa40f4eccab3775145cfbed176b71d15bf3eab27ea6c374cff5ddea3",
+   "bytes": 50682
+  },
+  {
+   "module": "bsa_anim_boxes",
+   "source": "scripts/bsa_anim_boxes.py",
+   "sha256": "7a2f859e2c4903b019c29ac04c90301aad2f6ec46d48b5baa725d9912c62e008",
+   "bytes": 19638
+  },
+  {
+   "module": "bsa_io",
+   "source": "scripts/bsa_io.py",
+   "sha256": "7231bbebde24fdca37f0c7c612a350785722a0ea2bf0426096a7f3a910a0843b",
+   "bytes": 9399
+  },
+  {
+   "module": "build_cms",
+   "source": "homm5/tools/build_cms.py",
+   "sha256": "8cc757db865d7bb86e08d1a7b985c6648d8f614d124a93c1103685f77e1a168f",
+   "bytes": 19727
+  },
+  {
+   "module": "build_delivery",
+   "source": "homm5/tools/build_delivery.py",
+   "sha256": "9c22eb0ab3593ee381602c554c01e25b78760b6adf87ac6fae59496c304c5227",
+   "bytes": 13528
+  },
+  {
+   "module": "cms_reader",
+   "source": "scripts/cms_reader.py",
+   "sha256": "b7e619d9cdfa7bb2fb29c68443c169b66d164807f64f20bc62cf25995400491b",
+   "bytes": 5461
+  },
+  {
+   "module": "cms_writer",
+   "source": "scripts/cms_writer.py",
+   "sha256": "22b9670ce3a1be458be32c137719452d090f5e05af56bc568f29a09f9d2d3294",
+   "bytes": 11255
+  },
+  {
+   "module": "dds_decoder",
+   "source": "scripts/dds_decoder.py",
+   "sha256": "3b7465d88846bda480733a8b9c268464c87fee924f23b6083c55abe5edda6538",
+   "bytes": 13344
+  },
+  {
+   "module": "dds_dxt1_compress",
+   "source": "scripts/dds_dxt1_compress.py",
+   "sha256": "139d4f1cb9bf6a2242899d0f9dee279b75cccc2a689030adceec329eb862deae",
+   "bytes": 13063
+  },
+  {
+   "module": "emit_delivery_docs",
+   "source": "homm5/tools/emit_delivery_docs.py",
+   "sha256": "d7b168d89383196b43920a2a16c18176430f935c547916f6b24fa08b7d7994fa",
+   "bytes": 8675
+  },
+  {
+   "module": "emit_fr_timing",
+   "source": "homm5/tools/emit_fr_timing.py",
+   "sha256": "8128dfc93d509fae9b54c1be65bef04443c0f2ebeb6f4ac782c6a7de152564aa",
+   "bytes": 3979
+  },
+  {
+   "module": "emit_manual_steps",
+   "source": "homm5/tools/emit_manual_steps.py",
+   "sha256": "03bde3e23cdd6166ca9e7f97de925e317dd8b540b5c48177b7c016bce294bb07",
+   "bytes": 19257
+  },
+  {
+   "module": "fetch_textures",
+   "source": "homm5/tools/fetch_textures.py",
+   "sha256": "ec95ff1a738dd9f0fddb3daa8989c63c912689742a56f5c206937ec4ceeaada7",
+   "bytes": 4405
+  },
+  {
+   "module": "geom_to_bma",
+   "source": "homm5/tools/geom_to_bma.py",
+   "sha256": "9c069e030ffe670b82ac15468748c3b5a780b61ddf5dd8f02eade42e470f6c14",
+   "bytes": 49056
+  },
+  {
+   "module": "geom_to_bms",
+   "source": "homm5/tools/geom_to_bms.py",
+   "sha256": "5090f4a5101fada2abc8e75e5444207d173e1cd576bf0b7b1147991404b2bd1f",
+   "bytes": 9611
+  },
+  {
+   "module": "geometry",
+   "source": "homm5/tools/geometry.py",
+   "sha256": "5291fd3312e64712bf2d82e9d54b72109623c1db2a10e08e5605bba270a3cd68",
+   "bytes": 8388
+  },
+  {
+   "module": "gr2",
+   "source": "homm5/tools/gr2.py",
+   "sha256": "819c3fd56cfb5490b1c1de0bbbb91cd3b8a7aacda43461729c549adeb0a6bb27",
+   "bytes": 17682
+  },
+  {
+   "module": "gr2_to_bsa",
+   "source": "homm5/tools/gr2_to_bsa.py",
+   "sha256": "84d5e17088d30d50833788b871b119d82f6f1ba66af34379c4c649ae7c79c58c",
+   "bytes": 34237
+  },
+  {
+   "module": "inventory",
+   "source": "homm5/tools/inventory.py",
+   "sha256": "7af7f40e7303a60f7268b5e12e1af16af6a3a1c1a07c28a94d22e9aca80c26b7",
+   "bytes": 5542
+  },
+  {
+   "module": "kbmath",
+   "source": "homm5/tools/kbmath.py",
+   "sha256": "a1272494449f4c81a8b51c13d5cdda90e7c4088ce964383fcf52b1d0f81816bf",
+   "bytes": 7267
+  },
+  {
+   "module": "oodle1",
+   "source": "homm5/tools/oodle1.py",
+   "sha256": "c94d4aac644bdc1b5a5b2315c22a803c5f33c5ae310a71b67cb3dbb12bd5f8bd",
+   "bytes": 14539
+  },
+  {
+   "module": "pak_io",
+   "source": "homm5/tools/pak_io.py",
+   "sha256": "dac964bcc8ed3d86c67f6e5492c5dfa6f0fe9186e3bd35317eccfe7471c2bc45",
+   "bytes": 2890
+  },
+  {
+   "module": "plan_batch",
+   "source": "homm5/tools/plan_batch.py",
+   "sha256": "2913f468ff6c43b82b38edae0ae7e4d4cf7106dd68d8f6abab62ccff0d74d0dd",
+   "bytes": 3551
+  },
+  {
+   "module": "png2dds",
+   "source": "scripts/png2dds.py",
+   "sha256": "4a0adc40207e7b5e031984a7142952da8029b0949fe566e5b08e9749d8507884",
+   "bytes": 6691
+  },
+  {
+   "module": "prune_extract",
+   "source": "homm5/tools/prune_extract.py",
+   "sha256": "a7f4ce60c08e29b7a5fbb2bb8140890af142ed9b3e7acb7058505d1a372174a9",
+   "bytes": 4893
+  },
+  {
+   "module": "rebuild_bsa_boxes",
+   "source": "homm5/tools/rebuild_bsa_boxes.py",
+   "sha256": "e8ff42659815568cfc1eead98cdeb57c625c906115b95e8f773c41e760315d55",
+   "bytes": 11618
+  },
+  {
+   "module": "rename_space_textures",
+   "source": "homm5/tools/rename_space_textures.py",
+   "sha256": "4836fe2672575b63ed377dc293ccbc8c2d93c6fe72153ba8b29cb3978c3378b9",
+   "bytes": 8118
+  },
+  {
+   "module": "report",
+   "source": "homm5/tools/report.py",
+   "sha256": "008e0437a0e274620f10a4d6e85bd96bb1ef38d2d1e64a1e8fefaf8a511a5550",
+   "bytes": 4913
+  },
+  {
+   "module": "restore_pruned_docs",
+   "source": "homm5/tools/restore_pruned_docs.py",
+   "sha256": "7e36f0d2f8d04404730dd593de0ca869f623b128e2b664b70df5ca64b86964fb",
+   "bytes": 3763
+  },
+  {
+   "module": "texture_alpha",
+   "source": "homm5/tools/texture_alpha.py",
+   "sha256": "a943bb3b4b760beea8be027c5d616cb9925488890c4321bb3b1d16643ba3685b",
+   "bytes": 7453
+  },
+  {
+   "module": "verify_output",
+   "source": "homm5/tools/verify_output.py",
+   "sha256": "4a01b95d5a0cf885792ad62ac808047a1f4a8ce7f937af795018a633b9c37c6f",
+   "bytes": 20110
+  },
+  {
+   "module": "verify_pose_fidelity",
+   "source": "homm5/tools/verify_pose_fidelity.py",
+   "sha256": "695a23bff1228a5b3505dd4cf28913eee414c477bb138a23223a151ffbb9882b",
+   "bytes": 21659
+  },
+  {
+   "module": "xdb",
+   "source": "homm5/tools/xdb.py",
+   "sha256": "1ef7623a678155e5fd878a94766cd05f865373fe06353e4a22af71771913cfb2",
+   "bytes": 19175
+  }
+ ]
+}
