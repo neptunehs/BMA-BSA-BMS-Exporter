@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- net48, same as the App project: the CLI ships next to AtomEditor.exe with
+         zero install. The App/WinForms layout is mirrored from App.csproj. See the
+         atom-editor design notes explain why this is a console twin, not a
+         net8.0 tool. -->
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <!-- Core/Rules/Generated are nullable-annotated; this project has no nullable
+         contract of its own, so `annotations` accepts theirs without warnings here. -->
+    <Nullable>annotations</Nullable>
+    <AssemblyName>AtomEditor.Cli</AssemblyName>
+    <RootNamespace>AtomEditor.Cli</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Commands.cs" />
+    <!-- The shared layers, exactly as the App build compiles them. -->
+    <Compile Include="..\Core\**\*.cs" />
+    <Compile Include="..\Rules\**\*.cs" />
+    <Compile Include="..\Generated\**\*.cs" />
+    <!-- net48 shims: global usings + IsExternalInit, so Core/Rules (written for
+         net8.0) compile unchanged under .NET Framework. -->
+    <Compile Include="..\App\Polyfills.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Build-time only: lets an SDK-style csproj target net48 with just the .NET SDK
+         installed. PrivateAssets="all" keeps it out of the output entirely. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+</Project>

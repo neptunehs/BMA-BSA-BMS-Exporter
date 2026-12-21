@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>AtomEditor.Tests</RootNamespace>
+    <AssemblyName>AtomEditor.Tests</AssemblyName>
+    <StartupObject>AtomEditor.Tests.Program</StartupObject>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- test harness: core + rules + generated corpus data, no WPF -->
+    <Compile Include="Program.cs" />
+    <Compile Include="RoundTrip.cs" />
+    <Compile Include="RuleTests.cs" />
+    <Compile Include="EditRoundTrip.cs" />
+    <Compile Include="MutationTests.cs" />
+    <Compile Include="StructuralFuzz.cs" />
+    <Compile Include="VocabRuleTests.cs" />
+    <Compile Include="ValueSyntaxTests.cs" />
+    <!-- the CLI command layer, shared with the net48 console project. Its guards
+         are unit-tested here; Program.cs (argv/Console) stays CLI-only. -->
+    <Compile Include="CliTests.cs" />
+    <Compile Include="..\Core\**\*.cs" />
+    <Compile Include="..\Rules\**\*.cs" />
+    <Compile Include="..\Generated\**\*.cs" />
+    <Compile Include="..\Cli\Commands.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- legacy codepage (cp1251) support for the Russian content; not in the
+         .NET Core default set, hence the explicit reference. -->
+        <!-- Core uses #if !NETFRAMEWORK for the cp1251 provider, which .NET Core needs
+         and .NET Framework does not. -->
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
+  </ItemGroup>
+
+</Project>

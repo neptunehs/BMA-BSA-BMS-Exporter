@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- .NET Framework 4.8: ships with Windows 10/11, so the user installs nothing.
+         See the design notes for the measurements
+         behind this choice (WPF would be 72.6 MB self-contained; netfx is ~1 MB). -->
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <!-- Core/Rules/Generated were written for a nullable-enabled project and use `?`
+         annotations throughout. `annotations` accepts those without turning on
+         null-flow warnings in this project, which has no nullable contract of its own. -->
+    <Nullable>annotations</Nullable>
+    <AssemblyName>AtomEditor</AssemblyName>
+    <RootNamespace>AtomEditor.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- Debug symbols are useful in the repo but must not ship; see the release
+         packaging note in shView precedent shipped 23 MB of
+         .xml docs, which we deliberately avoid). -->
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="MainForm.cs" />
+    <Compile Include="BlockEditorPanel.cs" />
+    <Compile Include="Loc.cs" />
+    <Compile Include="BsaHeaderReader.cs" />
+    <!-- net48 shims: global usings + IsExternalInit, so Core/Rules (written for
+         net8.0) compile unchanged under .NET Framework. -->
+    <Compile Include="Polyfills.cs" />
+    <Compile Include="StructureBar.cs" />
+    <Compile Include="TypedEditors.cs" />
+    <Compile Include="EventValueEditor.cs" />
+    <Compile Include="..\Core\**\*.cs" />
+    <Compile Include="..\Rules\**\*.cs" />
+    <Compile Include="..\Generated\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Build-time only: lets an SDK-style csproj target net48 with just the .NET SDK
+         installed. PrivateAssets="all" keeps it out of the output entirely. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- .NET Framework has no CodePages provider registration like .NET Core, so
+         System.Text.Encoding.CodePages is not needed here (cp1251 is built in). -->
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+
+</Project>
