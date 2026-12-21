@@ -1,6 +1,8 @@
 """
-Pure-Python DXT1 DDS compressor.
-Converts uncompressed RGBA DDS -> DXT1 compressed DDS with mipmaps.
+Pure-Python DXT1/DXT5 DDS compressor.
+DXT1: uncompressed RGBA DDS -> DXT1 compressed DDS with mipmaps (existing path).
+DXT5: RGBA byte buffer -> DXT5 compressed DDS with mipmaps (2026-08-07, for
+dds_upscale.py alpha-preserving output; matches dds_decoder.py BC3 semantics).
 """
 import struct, os, sys
 
@@ -82,10 +84,66 @@ def _encode_dxt1_block(pixels):
     return struct.pack('<HH', c0_565, c1_565) + struct.pack('<I', indices)
 
 
+def _ramp8(a0, a1):
+    """BC3 8-step alpha ramp (a0 > a1). Matches dds_decoder.py decode."""
+    return [a0, a1] + [((8 - k) * a0 + (k - 1) * a1) // 7 for k in range(2, 8)]
+
+
+def _ramp6(a0, a1):
+    """BC3 6-step + 0/255 alpha ramp (a0 <= a1)."""
+    return [a0, a1] + [((6 - k) * a0 + (k - 1) * a1) // 5 for k in range(2, 6)] + [0, 255]
+
+
+def _encode_alpha_block(alphas):
+    """BC3 alpha block (8 bytes): a0/a1 + 16 3-bit indices (LSB-first).
+
+ Tries both ramp modes (8-step with a0=max/a1=min, and 6-step+0/255 with
+ endpoints from the block's interior values, mirroring the game's D3DX
+ encoder) and keeps the lowest-SSE candidate.
+ """
+    lo, hi = min(alphas), max(alphas)
+    interior = [a for a in alphas if a not in (0, 255)]
+    cands = []
+    if hi > lo:
+        cands.append((_ramp8(hi, lo), struct.pack('<BB', hi, lo)))
+    if interior:
+        cands.append((_ramp6(min(interior), max(interior)),
+                      struct.pack('<BB', min(interior), max(interior))))
+    if lo < hi:
+        cands.append((_ramp6(lo, hi), struct.pack('<BB', lo, hi)))
+    if not cands:
+        cands.append((_ramp6(lo, lo), struct.pack('<BB', lo, lo)))
+    best = None
+    for ramp, hdr in cands:
+        sse = 0
+        idx = 0
+        for i, a in enumerate(alphas):
+            best_j, best_d = 0, abs(a - ramp[0])
+            for j in range(1, 8):
+                d = abs(a - ramp[j])
+                if d < best_d:
+                    best_j, best_d = j, d
+            sse += best_d * best_d
+            idx |= best_j << (i * 3)
+        if best is None or sse < best[0]:
+            best = (sse, hdr, idx)
+            if sse == 0:
+                break
+    _, hdr, idx = best
+    return hdr + idx.to_bytes(6, 'little')
+
+
+def _encode_dxt5_block(pixels_rgba):
+    """pixels_rgba: 16 (r,g,b,a). Returns 16 bytes (8 alpha + 8 color)."""
+    alpha = [p[3] for p in pixels_rgba]
+    color = _encode_dxt1_block([(p[0], p[1], p[2]) for p in pixels_rgba])
+    return _encode_alpha_block(alpha) + color
+
+
 def read_rgba_dds(path):
     """Read an uncompressed RGBA DDS file, return (w, h, pixels).
-    pixels is a list of (r,g,b) per pixel, row-major, top-to-bottom.
-    """
+ pixels is a list of (r,g,b) per pixel, row-major, top-to-bottom.
+ """
     with open(path, 'rb') as f:
         data = f.read()
     if data[:4] != b'DDS ':
@@ -142,8 +200,44 @@ def build_mipmaps(w, h, pixels):
     return levels
 
 
-def write_dxt1_dds(levels, dst):
-    """Write DXT1 compressed DDS with mipmaps."""
+def build_mipmaps_rgba_bytes(w, h, rgba_bytes):
+    """Mip chain from RGBA byte buffer (R,G,B,A per pixel, top-down).
+ Returns list of (w, h, rgba_bytes). Keeps alpha (box filter per channel)."""
+    levels = [(w, h, rgba_bytes)]
+    while w > 1 or h > 1:
+        nw, nh = max(1, w // 2), max(1, h // 2)
+        out = bytearray(nw * nh * 4)
+        for y in range(nh):
+            for x in range(nw):
+                rs = gs = bs = asum = cnt = 0
+                for dy in range(2):
+                    for dx in range(2):
+                        sx, sy = x * 2 + dx, y * 2 + dy
+                        if sx < w and sy < h:
+                            i = (sy * w + sx) * 4
+                            rs += rgba_bytes[i]
+                            gs += rgba_bytes[i + 1]
+                            bs += rgba_bytes[i + 2]
+                            asum += rgba_bytes[i + 3]
+                            cnt += 1
+                j = (y * nw + x) * 4
+                out[j] = rs // cnt
+                out[j + 1] = gs // cnt
+                out[j + 2] = bs // cnt
+                out[j + 3] = asum // cnt
+        w, h, rgba_bytes = nw, nh, bytes(out)
+        levels.append((w, h, rgba_bytes))
+    return levels
+
+
+def write_dxt1_dds(levels, dst=None):
+    """Write DXT1 compressed DDS with mipmaps.
+
+    Returns the DDS bytes.  ``dst`` is accepted for symmetry with
+    ``write_dxt5_dds`` but is NOT used - this function never touches the disk
+    (2026-10-20: callers must write the return value themselves; the HoMM7
+    tex_to_kb.py DXT1 branch silently produced no file because of this).
+    """
     w0, h0, _ = levels[0]
     mip_count = len(levels)
 
@@ -189,6 +283,56 @@ def write_dxt1_dds(levels, dst):
                         else:
                             block_pixels.append((0, 0, 0))
                 body.extend(_encode_dxt1_block(block_pixels))
+
+    return bytes(header) + bytes(body)
+
+
+def write_dxt5_dds(levels, dst=None):
+    """Write DXT5 compressed DDS with mipmaps.
+ levels: list of (w, h, rgba_bytes) from build_mipmaps_rgba_bytes.
+ Returns bytes (header layout mirrors write_dxt1_dds, fourCC DXT5)."""
+    w0, h0, _ = levels[0]
+    mip_count = len(levels)
+
+    header = bytearray(DDS_HEADER_SIZE)
+    header[0:4] = b'DDS '
+    struct.pack_into('<I', header, 4, DDS_HEADER_SIZE - 4)
+    struct.pack_into('<I', header, 8, 0x000A1007)
+    struct.pack_into('<I', header, 12, h0)
+    struct.pack_into('<I', header, 16, w0)
+    struct.pack_into('<I', header, 20, max(1, ((w0 + 3) // 4) * ((h0 + 3) // 4) * 16))
+    struct.pack_into('<I', header, 24, 0)
+    struct.pack_into('<I', header, 28, mip_count)
+
+    struct.pack_into('<I', header, 76, 32)
+    struct.pack_into('<I', header, 80, 0x00000004)
+    header[84:88] = b'DXT5'
+    struct.pack_into('<I', header, 88, 0)
+    struct.pack_into('<I', header, 92, 0)
+    struct.pack_into('<I', header, 96, 0)
+    struct.pack_into('<I', header, 100, 0)
+    struct.pack_into('<I', header, 104, 0)
+
+    struct.pack_into('<I', header, 108, 0x1000 | 0x400000 | 0x8)
+    struct.pack_into('<I', header, 112, mip_count if mip_count > 1 else 0)
+
+    body = bytearray()
+    for lw, lh, px in levels:
+        bw = (lw + 3) // 4
+        bh = (lh + 3) // 4
+        for by in range(bh):
+            for bx in range(bw):
+                block = []
+                for dy in range(4):
+                    for dx in range(4):
+                        x = bx * 4 + dx
+                        y = by * 4 + dy
+                        if x < lw and y < lh:
+                            i = (y * lw + x) * 4
+                            block.append((px[i], px[i + 1], px[i + 2], px[i + 3]))
+                        else:
+                            block.append((0, 0, 0, 0))
+                body.extend(_encode_dxt5_block(block))
 
     return bytes(header) + bytes(body)
 

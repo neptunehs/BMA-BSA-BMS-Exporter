@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 """
-GLB/glTF → CMS Converter - generate KB:CW .cms collision meshes from GLB.
+GLB/glTF → CMS Converter - generate KB:CW.cms collision meshes from GLB.
 
 Collision objects are nodes whose ``name`` starts with ``collision_``
-(case-insensitive) and reference a ``mesh``.  Each such node's mesh is
+(case-insensitive) and reference a ``mesh``. Each such node's mesh is
 transformed by the node's world matrix, its AABB becomes one box part
-(cap 7).  When the GLB has NO collision_ nodes, a single whole-model AABB
+(cap 7). When the GLB has NO collision_ nodes, a single whole-model AABB
 box is emitted (fallback).
 
 AABBs are computed in the SAME game space as the GLB BMA pipeline
-(``build_obj_data``): Ry180 ``(-x, y, -z)`` + ``÷game_scale``.
+(``build_obj_data``): S ``(x, y, -z)`` + ``÷game_scale`` (2026-09-28).
 
 Usage:
-    python glb_to_cms.py input.glb [output.cms] [options]
+ python glb_to_cms.py input.glb [output.cms] [options]
 
 Options:
-    --game-scale N    Game scale divisor (default 0.75 = glTF metres to game
-                      units; must match glb_to_bma --game-scale).
-    --output PATH     Output .cms path (default: collision_<model_base>.cms
-                      next to the input, matching the BMA naming convention).
+ --game-scale N Game scale divisor (default 0.75 = glTF metres to game
+ units; must match glb_to_bma --game-scale).
+ --output PATH Output.cms path (default: collision_<model_base>.cms
+ next to the input, matching the BMA naming convention).
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ import os
 import sys
 from typing import Dict, List, Optional, Tuple
 
-# Add this directory to path so we can import cms_writer + glb_reader
+# Add to path so we can import cms_writer + glb_reader
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
@@ -45,9 +45,9 @@ AABB = Tuple[Tuple[float, float, float], Tuple[float, float, float]]
 def _gltf_node_local(node: dict) -> List[float]:
     """Node local matrix as 16 floats COLUMN-major (glTF native).
 
-    Prefers ``node.matrix``; otherwise composes TRS
-    (translation · rotation · scale, glTF 2.0 spec).
-    """
+ Prefers ``node.matrix``; otherwise composes TRS
+ (translation · rotation · scale, glTF 2.0 spec).
+ """
     m = node.get("matrix")
     if m is not None:
         return [float(v) for v in m]
@@ -143,14 +143,15 @@ def _points_aabb(points: List[Tuple[float, float, float]]) -> Optional[AABB]:
 
 def _aabb_to_game_space(box: AABB, game_scale: float) -> AABB:
     """Transform a glTF-space AABB into game space (build_obj_data convention):
-    Ry180 (-x, y, -z) + ÷game_scale.  Apply to all 8 corners and re-AABB."""
+ S = diag(1,1,-1) mirror (x, y, -z) + ÷game_scale (2026-09-28 RH→LH).
+ Apply to all 8 corners and re-AABB."""
     (x0, y0, z0), (x1, y1, z1) = box
     corners = [
         (x0, y0, z0), (x0, y0, z1), (x0, y1, z0), (x0, y1, z1),
         (x1, y0, z0), (x1, y0, z1), (x1, y1, z0), (x1, y1, z1),
     ]
     gs = game_scale if game_scale else 1.0
-    transformed = [(-cx / gs, cy / gs, -cz / gs) for cx, cy, cz in corners]
+    transformed = [(cx / gs, cy / gs, -cz / gs) for cx, cy, cz in corners]
     return _points_aabb(transformed)  # type: ignore[return-value]
 
 
@@ -187,8 +188,10 @@ def _collision_boxes(gltf: dict, buf: bytes, game_scale: float) -> List[AABB]:
     else:
         print("[info] No collision_ nodes - using whole-model AABB")
 
-    # Whole-model fallback: merge all meshes' raw POSITION (mirrors
-    # glb_to_bma._extract_mesh which ignores node transforms).
+    # Whole-model fallback: merge all meshes' raw POSITION local frame.
+    # (2026-09-06: glb_to_bma._extract_mesh now bakes node worlds;
+    # this fallback intentionally stays raw-local — bake here as follow-up
+    # if non-identity mesh nodes ever feed the CMS path.)
     all_pts: List[Tuple[float, float, float]] = []
     for mi in range(len(gltf.get("meshes", []))):
         all_pts.extend(_mesh_positions(gltf, buf, mi))

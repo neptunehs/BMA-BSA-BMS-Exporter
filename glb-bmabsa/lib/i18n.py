@@ -4,11 +4,11 @@ i18n — 三语（中文 / English / Русский）字符串表 + 运行时�
 
 纯标准库（locale），无外部依赖。供 gui_convert.py 使用：
 
-    from i18n import L, lang, LANGUAGES, LANGUAGE_NAMES
+ from i18n import L, lang, LANGUAGES, LANGUAGE_NAMES
 
-    label = ttk.Label(main, text=L("lbl_glb_file"))
-    ...
-    lang.set("en")            # 运行时切换（触发已注册的回调刷新界面文本）
+ label = ttk.Label(main, text=L("lbl_glb_file"))
+...
+ lang.set("en") # 运行时切换（触发已注册的回调刷新界面文本）
 
 默认语言跟随系统 locale：zh → 中文；ru → 俄文；其他 → 英文。
 locale 按 "_" 前段匹配（zh_CN.UTF-8 / ru_RU.cp1251 等带编码后缀的情况）。
@@ -406,8 +406,76 @@ STRINGS: dict = {
 }
 
 
+STRINGS["zh"].update({
+    "lbl_pbr_policy": "材质族怎么选:",
+    "hint_pbr_policy": "auto=按源贴图自动选族（推荐）/ normal=保留法线 / spec=合成高光掩膜 / diffuse=只写 diffuse",
+    "lbl_two_sided": "双面渲染:",
+    "hint_two_sided": "auto=跟随 glTF doubleSided / on / off（写 57B 头 +0x20 bit0）",
+    "frame_advanced": "高级选项",
+    "lbl_auto_scale": "自动缩放参考 BMA:",
+    "hint_auto_scale": "按参考模型的头高计算缩放；留空则用两个 game-scale",
+    "lbl_auto_scale_factor": "动画缩放倍数:",
+    "chk_diffuse_mat": "无高光贴图时使用简化材质",
+    "chk_no_partition": "关闭身体分区",
+    "lbl_tex_stem": "贴图名前缀:",
+    "hint_tex_stem": "留空 = 与输出 BMA 同名",
+    "chk_preserve_tex": "保留 GLB 内的贴图名",
+    "hint_preserve_tex": "适合从原版导出的 GLB",
+    "lbl_env_brightness": "环境贴图亮度（上/下）:",
+    "hint_env_brightness": "0-255，默认 166 / 89",
+    "dlg_auto_ref_title": "选择参考 BMA",
+    "warn_auto_ref_not_found": "找不到参考 BMA：{path}",
+    "log_cms_scale": "碰撞网格使用自动缩放 game-scale：{gs:.4f}",
+    "warn_cms_scale": "无法计算碰撞网格缩放（{err}），改用 mesh game-scale 字段。",
+})
+STRINGS["en"].update({
+    "lbl_pbr_policy": "Material family:",
+    "hint_pbr_policy": "auto = derive from the source maps (recommended) / normal = keep the normal map / spec = synthesize a spec mask / diffuse = write k_diffuse only",
+    "lbl_two_sided": "Double-sided:",
+    "hint_two_sided": "auto = follow glTF doubleSided / on / off (57 B header +0x20 bit0)",
+    "frame_advanced": "Advanced options",
+    "lbl_auto_scale": "Auto-scale reference BMA:",
+    "hint_auto_scale": "Matches the reference model's head height; blank = use the two game-scale fields",
+    "lbl_auto_scale_factor": "Animation scale factor:",
+    "chk_diffuse_mat": "Use the simple material when there is no specular map",
+    "chk_no_partition": "Disable body-region splitting",
+    "lbl_tex_stem": "Texture name stem:",
+    "hint_tex_stem": "blank = same as the output BMA",
+    "chk_preserve_tex": "Keep the texture names embedded in the GLB",
+    "hint_preserve_tex": "useful for GLBs exported from the original game",
+    "lbl_env_brightness": "Env map brightness (top/bottom):",
+    "hint_env_brightness": "0-255, default 166 / 89",
+    "dlg_auto_ref_title": "Choose reference BMA",
+    "warn_auto_ref_not_found": "Reference BMA not found: {path}",
+    "log_cms_scale": "Collision mesh uses the auto-scale game-scale: {gs:.4f}",
+    "warn_cms_scale": "Could not compute the collision scale ({err}); using the mesh game-scale field.",
+})
+STRINGS["ru"].update({
+    "lbl_pbr_policy": "Семейство материала:",
+    "hint_pbr_policy": "auto — по картам источника (рекомендуется) / normal — сохранить нормаль / spec — синтезировать маску бликов / diffuse — только k_diffuse",
+    "lbl_two_sided": "Двусторонний рендер:",
+    "hint_two_sided": "auto = как в glTF doubleSided / on / off (заголовок 57 B, +0x20 bit0)",
+    "frame_advanced": "Дополнительные параметры",
+    "lbl_auto_scale": "Опорный BMA для авто-масштаба:",
+    "hint_auto_scale": "Подгоняет высоту головы по опорной модели; пусто = поля game-scale",
+    "lbl_auto_scale_factor": "Коэффициент масштаба анимации:",
+    "chk_diffuse_mat": "Упрощённый материал при отсутствии карты бликов",
+    "chk_no_partition": "Отключить разбиение по частям тела",
+    "lbl_tex_stem": "Префикс имён текстур:",
+    "hint_tex_stem": "пусто = как у выходного BMA",
+    "chk_preserve_tex": "Сохранить имена текстур из GLB",
+    "hint_preserve_tex": "полезно для GLB, экспортированных из игры",
+    "lbl_env_brightness": "Яркость env-карты (верх/низ):",
+    "hint_env_brightness": "0-255, по умолчанию 166 / 89",
+    "dlg_auto_ref_title": "Выберите опорный BMA",
+    "warn_auto_ref_not_found": "Опорный BMA не найден: {path}",
+    "log_cms_scale": "Для сетки столкновений используется авто-масштаб game-scale: {gs:.4f}",
+    "warn_cms_scale": "Не удалось вычислить масштаб сетки столкновений ({err}); используется поле mesh game-scale.",
+})
+
+
 class Lang:
-    """持有当前语言，提供 t() 取词与 set() 切换（通知回调）。"""
+    """持有当前语言，提供 t 取词与 set 切换（通知回调）。"""
 
     def __init__(self) -> None:
         self._lang = detect_language()
@@ -457,10 +525,10 @@ def L(key: str, **kwargs) -> str:
 def apply_font(root, lang_code: str | None = None) -> None:
     """俄语字体兜底：指定含西里尔字母的字体族。
 
-    tkinter 默认字体对西里尔字母支持一般，切换/启动为俄语时显式指定
-    Segoe UI（Windows 自带、含 Cyrillic）。其余语言保持系统默认。
-    仅影响后续创建的控件（option_add），启动前调用一次即可。
-    """
+ tkinter 默认字体对西里尔字母支持一般，切换/启动为俄语时显式指定
+ Segoe UI（Windows 自带、含 Cyrillic）。其余语言保持系统默认。
+ 仅影响后续创建的控件（option_add），启动前调用一次即可。
+ """
     code = lang_code or lang.current
     try:
         if code == "ru":

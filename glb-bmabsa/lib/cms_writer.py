@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """
-CMS Writer - write King's Bounty: Crossworlds .cms (collision mesh) files.
+CMS Writer - write King's Bounty: Crossworlds.cms (collision mesh) files.
 
-The .cms format (ColMesh_t) is an optional engine capability: units only get
+The.cms format (ColMesh_t) is an optional engine capability: units only get
 collision when a ``collision_<model>.cms`` file exists next to the BMA (or is
-referenced via atom ``colmesh=``).  The box generator writes the standard
-box-style layout (8 corner positions / 12 triangle records / 1 face / 1 part /
-real AABB).
+referenced via atom ``colmesh=``). The box generator mirrors the byte layout
+of the original box-style files (collision_ice_dragon.cms / goblin_shaman.cms,
+469 B): 8 corner positions / 12 triangle records / 1 face / 1 part / real AABB.
+
+Format spec: `` (evidence anchors:
+the engine the original binary, the engine 2776169, the engine 2776058,
+label_hash("ColMesh_t") = 0x4BD5).
 
 Usage:
-    python cms_writer.py output.cms --box "x0,y0,z0,x1,y1,z1" [--box ...]
-    python cms_writer.py --self-test
+ python cms_writer.py output.cms --box "x0,y0,z0,x1,y1,z1" [--box...]
+ python cms_writer.py --self-test
 
 Options:
-    --box "x0,y0,z0,x1,y1,z1"   One AABB in game space (repeatable, cap 7 parts).
-    --self-test                 Round-trip verification (write -> read -> compare).
+ --box "x0,y0,z0,x1,y1,z1" One AABB in game space (repeatable, cap 7 parts).
+ --self-test Round-trip verification (write → read → compare).
 """
 
 from __future__ import annotations
@@ -35,15 +39,18 @@ def label_hash(s: str) -> int:
         h ^= (ch_lower << rot | ch_lower >> (32 - rot)) & 0xFFFFFFFF
     return h
 
-CMS_VERSION = 0x00020002          # MAKE_ARCHIVE_VERSION(2,2) - all original files
+CMS_VERSION = 0x00020002          # MAKE_ARCHIVE_VERSION(2,2) - 1390/1390 valid originals
 CMS_LABEL = label_hash("ColMesh_t")  # 0x4BD5
 
-# Constants verified against original game files:
-CMS_PART_INDEX = 2                # all original files use 2
-CMS_FACE_FLAG = 1                 # face flag; engine accepts 1 or 0xFFFFFFFF
+# Byte-verified original-file constants :
+CMS_PART_INDEX = 2                # 1390/1390 original files use 2
+CMS_FACE_FLAG = 1                 # task "+32 = 1"; engine accepts 1 or 0xFFFFFFFF
                                   # (box files store 0xFFFFFFFF at file+32, complex
-                                  # files store 1; both load)
-MAX_PARTS = 7                     # maximum number of box parts
+                                  # files store 1; both load — the reader
+                                  # deserializes the full face data in read mode,
+                                  # collision queries rely on the coarse bounds,
+                                  # §3)
+MAX_PARTS = 7                     # PRD: multi-object cap
 
 AABB = Tuple[Tuple[float, float, float], Tuple[float, float, float]]
 
@@ -51,10 +58,10 @@ AABB = Tuple[Tuple[float, float, float], Tuple[float, float, float]]
 def _corner_order(box: AABB) -> List[Tuple[float, float, float]]:
     """8 corners of an AABB in the original box-file order.
 
-    Bottom ring (min.y) 0-3 then top ring (max.y) 4-7; within a ring the
-    x/z order is (min.x,min.z), (min.x,max.z), (max.x,max.z), (max.x,min.z) -
-    matches the original box position-pool order.
-    """
+ Bottom ring (min.y) 0-3 then top ring (max.y) 4-7; within a ring the
+ x/z order is (min.x,min.z), (min.x,max.z), (max.x,max.z), (max.x,min.z) -
+ matches goblin_shaman.cms position-pool order.
+ """
     (x0, y0, z0), (x1, y1, z1) = box
     return [
         (x0, y0, z0), (x0, y0, z1), (x1, y0, z1), (x1, y0, z0),
@@ -65,10 +72,12 @@ def _corner_order(box: AABB) -> List[Tuple[float, float, float]]:
 def _box_records() -> List[Tuple[int, int, int]]:
     """12 triangle records (3 position-pool indices each) for one box.
 
-    Pattern (2 per face, quad corners a,b,c,d -> (a,b,c),(c,d,a)).  The 4th
-    u16 of each record (w) is 0 (original files store a descending counter
-    the reader ignores).
-    """
+ Pattern (2 per face, quad corners a,b,c,d → (a,b,c),(c,d,a)) - exactly the
+ goblin_shaman.cms record pattern. The 4th u16 (w) is the descending counter
+ nv-1-i, written by _box_part; it is NOT ignored — the engine uses the first
+ record's w as group count and loop upper bound. See cms-format.md §1.2
+ (2026-11-28 correction).
+ """
     return [
         (0, 1, 2), (2, 3, 0),   # bottom (y=min)
         (4, 5, 6), (6, 7, 4),   # top (y=max)
@@ -80,8 +89,8 @@ def _box_records() -> List[Tuple[int, int, int]]:
 
 
 def _box_planes(box: AABB) -> List[Tuple[float, float, float, float]]:
-    """6 outward plane equations (a,b,c,d): a*x+b*y+c*z+d = 0, (a,b,c) unit
-    outward normal."""
+    """6 outward plane equations (a,b,c,d): a·x+b·y+c·z+d = 0, (a,b,c) unit
+ outward normal."""
     (x0, y0, z0), (x1, y1, z1) = box
     return [
         (1.0, 0.0, 0.0, -x1),   # +X
@@ -96,17 +105,16 @@ def _box_planes(box: AABB) -> List[Tuple[float, float, float, float]]:
 def _build_face(box: AABB) -> bytes:
     """One 212-byte face for a box.
 
-    File layout (contiguous):
-      +0    16 B prefix (0,1,0,0 floats)
-      +16   12 B box center
-      +28    4 B flag u32 (writer: 1)
-      +32   16 B index fields (writer: -1,-1,-1,0 - 0 would make the
-            engine's face-tree builder recurse infinitely during pointer
-            conversion)
-      +48    8 B v2.2 extra (writer: 0)
-      +56   60 B legacy (writer: 0)
-      +116  96 B 6x16 B plane equations
-    """
+ File layout (contiguous):
+ +0 16 B prefix (0,1,0,0 floats)
+ +16 12 B box center
+ +28 4 B flag u32 (writer: 1; originals: radius float / idx pattern)
+ +32 16 B index fields (writer: -1,-1,-1,0 — 0 would make
+ the engine recurse infinitely via the engine pointer conversion)
+ +48 8 B v2.2 extra (writer: 0)
+ +56 60 B legacy (writer: 0)
+ +116 96 B 6×16 B plane equations
+ """
     (x0, y0, z0), (x1, y1, z1) = box
     cx = (x0 + x1) * 0.5
     cy = (y0 + y1) * 0.5
@@ -126,8 +134,9 @@ def _box_part(box: AABB) -> bytes:
     header = struct.pack("<4I", CMS_PART_INDEX, nv, nf, nx)
 
     records = b""
-    for tri in _box_records():
-        records += struct.pack("<4H", tri[0], tri[1], tri[2], 0)
+    for i, tri in enumerate(_box_records()):
+        # 4th u16 = nv-1-i (descending counter) — consumed at runtime.
+        records += struct.pack("<4H", tri[0], tri[1], tri[2], nv - 1 - i)
 
     face = _build_face(box)
 
@@ -136,12 +145,12 @@ def _box_part(box: AABB) -> bytes:
 
 
 def write_cms(path: str, boxes: List[AABB]) -> None:
-    """Write one .cms file from a list of AABBs (min,max tuples, game space).
+    """Write one.cms file from a list of AABBs (min,max tuples, game space).
 
-    Each box -> one part (8 corners / 12 triangle records / 1 face / 8-pool).
-    part_index = 2, face flag = 1; bounds = real AABB (4th float 0).
-    Parts capped at 7.
-    """
+ Each box → one part (8 corners / 12 triangle records / 1 face / 8-pool).
+ part_index = 2, face flag = 1 (PRD "+32 = 1");
+ bounds = real AABB (4th float 0). Parts capped at 7 (PRD).
+ """
     boxes = boxes[:MAX_PARTS]
     num_parts = len(boxes)
     if num_parts == 0:
@@ -153,7 +162,7 @@ def write_cms(path: str, boxes: List[AABB]) -> None:
 
     parts = b"".join(_box_part(b) for b in boxes)
 
-    # Tail: has_more=0 + real AABB bounds (min 4xf32, max 4xf32).
+    # Tail: has_more=0 + real AABB bounds (min 4×f32, max 4×f32).
     all_min = [min(b[0][i] for b in boxes) for i in range(3)]
     all_max = [max(b[1][i] for b in boxes) for i in range(3)]
     tail = bytes([0]) + struct.pack("<4f", *all_min, 0.0) \
@@ -169,14 +178,9 @@ def write_cms(path: str, boxes: List[AABB]) -> None:
 # ── Self-test ──────────────────────────────────────────────────────
 
 def _self_test() -> int:
-    """Round-trip verification: write a known box set -> read back -> compare."""
+    """Round-trip verification: write a known box set → read back → compare."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    try:
-        from cms_reader import read_cms
-    except ImportError:
-        print("[error] self-test requires cms_reader.py (not shipped in this "
-              "standalone copy)", file=sys.stderr)
-        return 1
+    from cms_reader import read_cms
 
     boxes: List[AABB] = [
         ((-0.5, 0.0, -0.5), (0.5, 1.8, 0.5)),
@@ -203,10 +207,12 @@ def _self_test() -> int:
         check(f"part{pi}.num_faces", part["num_faces"] == 1)
         check(f"part{pi}.num_extra", part["num_extra"] == 8)
         check(f"part{pi}.records", len(part["records"]) == 12)
+        check(f"part{pi}.record_w_descending",
+              [r[3] for r in part["records"]] == list(range(11, -1, -1)))
         check(f"part{pi}.extra", len(part["extra"]) == 8)
         check(f"part{pi}.planes", len(part["faces"][0]["planes"]) == 6)
-        # Face idx fields must be -1,-1,-1,0 - 0 self-pointers crash the engine
-        # (face-tree builder infinite recursion, 2026-08-05).
+        # Face idx fields must be -1,-1,-1,0 — 0 self-pointers crash the engine
+        # (the engine → the engine infinite recursion, 2026-08-05).
         check(f"part{pi}.idx_fields",
               part["faces"][0]["idx_fields"] == [0xFFFFFFFF, 0xFFFFFFFF,
                                                  0xFFFFFFFF, 0])

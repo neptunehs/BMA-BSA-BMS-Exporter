@@ -11,8 +11,11 @@ Format matches the original game cubemaps (e.g. ``cubenv_glass.dds`` in
 ``caps2=0x0000FE00`` (DDSCAPS2_CUBEMAP | all 6 faces).
 
 Usage:
-    python scripts/make_cubemap.py out/maria_env.dds
-    python scripts/make_cubemap.py out/maria_env.dds --size 128 --top 200 --bottom 60
+ python make_cubemap.py out/maria_env.dds
+ python make_cubemap.py out/maria_env.dds --size 128 --top 200 --bottom 60
+
+Evidence / spec:
+ 
 """
 
 from __future__ import annotations
@@ -78,9 +81,9 @@ def _mip_count_for(size: int) -> int:
 def make_face_pixels(size: int, top: int, bottom: int) -> list:
     """Build one face's pixel list: neutral vertical gradient.
 
-    Row y color = lerp(top, bottom, y/(size-1)). Same gradient on every
-    face so the cubemap is rotationally neutral.
-    """
+ Row y color = lerp(top, bottom, y/(size-1)). Same gradient on every
+ face so the cubemap is rotationally neutral.
+ """
     pixels = []
     denom = max(1, size - 1)
     for y in range(size):
@@ -112,7 +115,26 @@ def _compress_level(lw: int, lh: int, lpixels: list) -> bytes:
 
 
 def build_cubemap(size: int, top: int, bottom: int) -> bytes:
-    """Build the full cubemap DDS file bytes."""
+    """Build the full cubemap DDS file bytes (procedural neutral gradient).
+
+ Delegates to ``build_cubemap_from_faces`` (2026-08-08) with all 6 faces
+ carrying the same gradient — existing signature/callers unchanged.
+ """
+    face_pixels = make_face_pixels(size, top, bottom)
+    return build_cubemap_from_faces(size, [face_pixels] * 6)
+
+
+def build_cubemap_from_faces(size: int, faces_pixels: list) -> bytes:
+    """Build a DXT1 face-major cubemap DDS from 6 custom face pixel lists.
+
+ ``faces_pixels`` = list of 6 pixel lists (face order +X,-X,+Y,-Y,+Z,-Z),
+ each ``size*size`` RGB triples. Writes the same header as the original
+ game cubemaps (``cubenv_*.dds``: caps=0x00401008, caps2=0x0000FE00) and
+ a per-face full mip chain (face-major, D3DX9 loads by
+ ``face * face_pitch``). Used by the batch cubemap upscale
+ (2026-08-08, task 08-08-batch-models-bma-face-dds-upscale: each original
+ 64x64 face is ESRGAN-upscaled 4x then written back via this function).
+ """
     mip_count = _mip_count_for(size)
 
     header = bytearray(DDS_HEADER_SIZE)
@@ -142,9 +164,9 @@ def build_cubemap(size: int, top: int, bottom: int) -> bytes:
 
     # Face data: for each face, for each mip (same ordering as the original
     # cubemap DDS format).
-    face_pixels = make_face_pixels(size, top, bottom)
     body = bytearray()
-    for face in FACE_NAMES:
+    for face in range(6):
+        face_pixels = faces_pixels[face]
         levels = build_mipmaps(size, size, face_pixels)
         for lw, lh, lpixels in levels:
             body.extend(_compress_level(lw, lh, lpixels))

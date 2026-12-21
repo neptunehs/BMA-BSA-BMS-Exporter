@@ -5,19 +5,19 @@ Direct FBX → BSA converter (pure Python, no Blender).
 Reads a Mixamo animation FBX and BMA file, outputs BSA animation file
 in King's Bounty: Crossworlds format (v2.0).
 
-Coordinate system: Ry180 共轭约定（2026-07-30）。
+Coordinate system: S = diag(1,1,-1) 共轭（2026-09-28 RH→LH 镜像修正）。
 FBX locals 通过完整求值（含 PreRotation、cubic/AUTO-tangent 插值）得到，
-写出前做 Ry180 共轭：quat (-qx,qy,-qz,qw), pos (-tx/gs,ty/gs,-tz/gs)。
+写出前做 S 共轭：quat (-qx,-qy,qz,qw), pos (tx/gs,ty/gs,-tz/gs)。
 
 Usage::
-    python scripts/fbx_to_bsa.py animation.fbx model.bma output.bsa \\
-        [--game-scale 75] [--fps 30]
+ python fbx_to_bsa.py animation.fbx model.bma output.bsa \\
+ [--game-scale 75] [--fps 30]
 
 Algorithm:
-    1. Parse FBX via the pure-python reader (evaluated frames with PreRotation)
-    2. Apply Ry180 conjugation: quat(-qx,qy,-qz,qw), pos(-tx/gs,ty/gs,-tz/gs)
-    3. Build per-frame data: 3 dummy identities + conjugated real bones
-    4. Write BSA via bsa_io.write_bsa()
+ 1. Parse FBX via pure-python fbx_evaluate (evaluated frames with PreRotation)
+ 2. Apply S conjugation: quat(-qx,-qy,qz,qw), pos(tx/gs,ty/gs,-tz/gs)
+ 3. Build per-frame data: 3 dummy identities + conjugated real bones
+ 4. Write BSA via bsa_io.write_bsa
 """
 
 import argparse
@@ -34,22 +34,24 @@ from bsa_io import write_bsa
 # ── Constants ──────────────────────────────────────────────────────────
 FBX_KTIME_PER_SEC = 46186158000.0  # FBX 2010+ ktime ticks per second
 
-# ── Conjugation helpers (Ry180 similarity transform) ──────────────────
+# ── Conjugation helpers (S = diag(1,1,-1) RH→LH mirror, 2026-09-28) ──────
 
 
 def _conjugate_quat(q: Tuple[float, float, float, float]) -> Tuple[float, float, float, float]:
-    """Apply Ry180 conjugation to a quaternion: (qx,qy,qz,qw) → (-qx,qy,-qz,qw).
+    """Apply S conjugation to a quaternion: (qx,qy,qz,qw) → (-qx,-qy,qz,qw).
 
-    This is the quaternion form of R·q·R where R = Ry180.
-    For a unit quaternion representing rotation, this conjugates the rotation
-    by 180° around Y: X and Z axes are flipped.
-    """
-    return (-q[0], q[1], -q[2], q[3])
+ S = diag(1,1,-1) is a reflection (det=-1). Conjugating a rotation M by an
+ improper orthogonal map reverses the rotation sense and mirrors its axis:
+ axis n → -S·n, so the vector part v → -S·v = (-vx,-vy,+vz).
+ (Old Ry180 R=diag(-1,1,-1) gave (-qx,qy,-qz,qw).)
+ "RH→LH handedness 修正".
+ """
+    return (-q[0], -q[1], q[2], q[3])
 
 
 def _conjugate_pos(pos: Tuple[float, float, float]) -> Tuple[float, float, float]:
-    """Apply Ry180 conjugation to a position: (tx,ty,tz) → (-tx,ty,-tz)."""
-    return (-pos[0], pos[1], -pos[2])
+    """Apply S conjugation to a position: (tx,ty,tz) → (tx,ty,-tz)."""
+    return (pos[0], pos[1], -pos[2])
 
 
 def _quat_mul(a, b):
@@ -108,20 +110,20 @@ def _sample_curve(times: np.ndarray, values: np.ndarray, ktime: int) -> float:
 def extract_curves(fbx_path: str) -> Tuple:
     """Parse FBX and extract all animation curves (pure-python fbx_reader).
 
-    Restored 2026-08-03 for ``v_bsa_verify.py`` (scripts/v_bsa_verify.py:28
-    imports ``extract_curves``/``_match_bone_names``/``FBX_KTIME_PER_SEC``).
+ Restored 2026-08-03 for ``v_bsa_verify.py`` (v_bsa_verify.py:28
+ imports ``extract_curves``/``_match_bone_names``/``FBX_KTIME_PER_SEC``).
 
-    Returns a 5-tuple:
-        ``(interp, bone_curves, duration_sec, min_ktime, rest_pose_positions)``
+ Returns a 5-tuple:
+ ``(interp, bone_curves, duration_sec, min_ktime, rest_pose_positions)``
 
-    where:
-        - ``interp``: ``FBXInterpreter`` with skeleton pre-extracted
-        - ``bone_curves[bone_name]`` = ``{ 'translate': [X, Y, Z], 'rotate': [X, Y, Z] }``
-          with each axis ``Optional[Tuple[ktimes_ndarray, values_ndarray]]``
-        - ``duration_sec``: total animation duration
-        - ``min_ktime``: start time in FBX ktime units
-        - ``rest_pose_positions[bone_name]``: LOCAL (parent-relative) position
-    """
+ where:
+ - ``interp``: ``FBXInterpreter`` with skeleton pre-extracted
+ - ``bone_curves[bone_name]`` = ``{ 'translate': [X, Y, Z], 'rotate': [X, Y, Z] }``
+ with each axis ``Optional[Tuple[ktimes_ndarray, values_ndarray]]``
+ - ``duration_sec``: total animation duration
+ - ``min_ktime``: start time in FBX ktime units
+ - ``rest_pose_positions[bone_name]``: LOCAL (parent-relative) position
+ """
     from fbx_reader.fbx_parse import parse
     from fbx_reader.fbx_interpreter import FBXInterpreter
     from fbx_reader.fbx_evaluate import extract_animation_curves
@@ -197,12 +199,12 @@ def _match_bone_names(
 ) -> Dict[str, Optional[str]]:
     """Build mapping ``target_name → FBX_bone_name``.
 
-    Matching priority:
-        1. Exact match
-        2. ``mixamorig:{target}`` if target lacks prefix
-        3. Reverse pipeline rename (``L UpperArm`` → ``LeftArm`` etc.)
-        4. None (unmatched)
-    """
+ Matching priority:
+ 1. Exact match
+ 2. ``mixamorig:{target}`` if target lacks prefix
+ 3. Reverse pipeline rename (``L UpperArm`` → ``LeftArm`` etc.)
+ 4. None (unmatched)
+ """
     fbx_set = set(fbx_bone_names)
     name_map: Dict[str, Optional[str]] = {}
 
@@ -265,8 +267,28 @@ def main():
     parser.add_argument("fbx", help="Input animation FBX (e.g., Taunt.fbx)")
     parser.add_argument("skeleton", help="BMA file (.bma) — bone count/source")
     parser.add_argument("output", help="Output BSA file")
-    parser.add_argument("--game-scale", type=float, default=75.0,
-                        help="Position divisor (default 75 = FBX cm to game units)")
+    parser.add_argument("--game-scale", type=float, default=None,
+                        help="Explicit position divisor. If omitted, an auto value is "
+                             "used (see --auto-scale / --bma-ref-scale).")
+    parser.add_argument("--auto-scale", default=None, metavar="REF_BMA",
+                        help="CROSS-RIG auto: gs = animation FBX mesh Yspan "
+                             "(up-axis normalized) / ref BMA head v_end Y "
+                             "(same formula as `fbx_to_bma --auto-scale`). Use when the "
+                             "paired BMA was also made with `--auto-scale REF`. "
+                             "Model size is then multiplied by --auto-scale-factor. "
+                             "NOTE: this legacy FBX->BSA path assumes a Y-up animation "
+                             "FBX (Mixamo); a z-up FBX animation should use `npz_to_bsa`.")
+    parser.add_argument("--auto-scale-factor", type=float, default=1.0,
+                        help="Post-auto model-size multiplier (default 1.0; may be <1). "
+                             "gs /= factor, so 2.0 makes the model 2x larger.")
+    parser.add_argument("--bma-ref-scale", type=float, default=None,
+                        help="SAME-RIG auto: gs = (input mesh Yspan / paired BMA mesh "
+                             "Yspan) / factor — model size = BMA size x factor (factor 1.0 "
+                             "= exactly match the paired BMA). DEFAULT when neither "
+                             "--game-scale nor --auto-scale is given (factor 1.0).")
+    parser.add_argument("--up-axis", choices=("auto", "x", "y", "z"), default="auto",
+                        help="Up-axis used for the auto mesh Yspan measure "
+                             "(must match the BMA side's --up-axis).")
     parser.add_argument("--fps", type=float, default=30.0,
                         help="Frame rate (default 30)")
     args = parser.parse_args()
@@ -307,7 +329,22 @@ def main():
         print(f"  [warn] Unmatched bones: {unmatched[:10]}{'...' if len(unmatched) > 10 else ''}")
 
     # 4. Build conjugated frames
-    gs = args.game_scale
+    if args.game_scale is not None:
+        gs = args.game_scale
+        print(f"[info] --game-scale={gs:.4f} (explicit)")
+    elif args.auto_scale:
+        from auto_game_scale import compute_game_scale, source_head_y_from_bma
+        _h = source_head_y_from_bma(args.auto_scale)
+        gs = compute_game_scale(args.fbx, _h, args.up_axis) / args.auto_scale_factor
+        print(f"[info] auto (cross-rig): ref head Y={_h:.4f}, up-axis={args.up_axis}, "
+              f"x factor {args.auto_scale_factor:g} -> --game-scale={gs:.4f}")
+    else:
+        from auto_game_scale import same_rig_game_scale, target_mesh_yspan_fbx
+        _f = args.bma_ref_scale if args.bma_ref_scale is not None else 1.0
+        gs = same_rig_game_scale(target_mesh_yspan_fbx(args.fbx, args.up_axis),
+                                 args.skeleton) / _f
+        print(f"[info] auto (same-rig BMA ref): input/BMA mesh x factor {_f:g} "
+              f"-> --game-scale={gs:.4f} (up-axis={args.up_axis})")
     frames = []
     for f_idx in range(frame_count):
         # First 3 bones: dummy identities (conjugation preserves identity)

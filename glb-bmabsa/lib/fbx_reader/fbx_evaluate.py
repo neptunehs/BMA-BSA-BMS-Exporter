@@ -1,29 +1,29 @@
 """
 FBX animation evaluation (pure Python) — port of ``ufbx_evaluate_transform``.
 
-> **2026-08-03 新增**：以纯 py 复刻 ufbx C 侧的动画求值语义（``ufbx-main/ufbx.c``），
-> 取代 ``ufbx_adapter`` 的 ``extract_evaluated_frames``（纯 Python 求值，
-> 无需任何外部工具/exe）。
+> **2026-08-03（08-03-restore-legacy-fbx-reader）新增**：以纯 py 复刻 ufbx C 侧
+> 的动画求值语义（``ufbx-main/ufbx.c``），取代 ``ufbx_adapter`` 的
+> ``extract_evaluated_frames``（不再需要 ``fbx_to_json.exe``）。
 
 覆盖的 ufbx 算法（证据锚点均为 ufbx.c 行号）：
-- 曲线读取 + RLE 解码 + 插值模式判定：``ufbxi_read_animation_curve``
-- AUTO tangent 求解：``ufbxi_solve_auto_tangent``、
-  ``ufbxi_solve_auto_tangent_left``、
-  ``ufbxi_solve_auto_tangent_right``
-- cubic Bézier 采样：``ufbx_evaluate_curve_flags``
-  ``UFBX_INTERPOLATION_CUBIC`` 分支+ ``ufbxi_find_cubic_bezier_t``
-  
-- 局部变换合成：``ufbxi_get_transform``，
-  ``T · Roff · Rp · Rpre · R · Rpost · Rp⁻¹ · Soff · Sp · S · Sp⁻¹``
-- 逐帧求值入口：``ufbx_evaluate_transform``，
-  Mixamo 场景 = 完整属性求值（含 PreRotation）+ use_rotation_space。
+- 曲线读取 + RLE 解码 + 插值模式判定：``ufbxi_read_animation_curve``（ufbx.c:14257-14532）
+- AUTO tangent 求解：``ufbxi_solve_auto_tangent``（ufbx.c:14106-14167）、
+ ``ufbxi_solve_auto_tangent_left``（ufbx.c:14169-14190）、
+ ``ufbxi_solve_auto_tangent_right``（ufbx.c:14192-14213）
+- cubic Bézier 采样：``ufbx_evaluate_curve_flags``（ufbx.c:30832-30914）
+ ``UFBX_INTERPOLATION_CUBIC`` 分支（ufbx.c:30888-30903）+ ``ufbxi_find_cubic_bezier_t``
+ （ufbx.c:25014-25053）
+- 局部变换合成：``ufbxi_get_transform``（ufbx.c:22836-22905），
+ ``T · Roff · Rp · Rpre · R · Rpost · Rp⁻¹ · Soff · Sp · S · Sp⁻¹``
+- 逐帧求值入口：``ufbx_evaluate_transform``（ufbx.c:31025-31159），
+ Mixamo 场景 = 完整属性求值（含 PreRotation）+ use_rotation_space。
 
 输出契约（与 ``ufbx_adapter.extract_evaluated_frames`` 一致）::
 
-    extract_evaluated_frames(fbx_path, fps=30.0) -> 5-tuple
-      (skeleton, frame_data, duration_sec, fps, prerotations)
+ extract_evaluated_frames(fbx_path, fps=30.0) -> 5-tuple
+ (skeleton, frame_data, duration_sec, fps, prerotations)
 
-    frame_data[f][bone_name] = ((tx, ty, tz), (qx, qy, qz, qw))   # FBX 原生空间，无共轭无缩放
+ frame_data[f][bone_name] = ((tx, ty, tz), (qx, qy, qz, qw)) # FBX 原生空间，无共轭无缩放
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ from .fbx_interpreter import (
 FBX_KTIME_PER_SEC = 46186158000.0  # FBX 2010+ ktime ticks per second
 
 
-# ── Interpolation flags  ───────────────────────
+# ── Interpolation flags (ufbx.c:14088-14104) ───────────────────────
 
 KEY_INTERP_CONSTANT = 0x2
 KEY_INTERP_LINEAR = 0x4
@@ -67,14 +67,14 @@ KEY_WEIGHTED_NEXT_LEFT = 0x2000000
 KEY_VELOCITY_RIGHT = 0x10000000
 KEY_VELOCITY_NEXT_LEFT = 0x20000000
 
-# Interpolation modes ()
+# Interpolation modes (ufbx.h:3154-3161)
 INTERP_CONSTANT_PREV = 0
 INTERP_CONSTANT_NEXT = 1
 INTERP_LINEAR = 2
 INTERP_CUBIC = 3
 
 
-# ── Keyed curve reading ( port) ──────────────────
+# ── Keyed curve reading (ufbx.c:14257-14532 port) ──────────────────
 
 
 class KeyCurve:
@@ -89,11 +89,11 @@ class KeyCurve:
 def _read_curve(curve_elem: FBXElem) -> Optional[KeyCurve]:
     """Read an ``AnimationCurve`` element into a ``KeyCurve``.
 
-    Reads ``KeyTime`` (int64 ktime), ``KeyValueFloat`` (float32; falls back to
-    ``KeyValue``), ``KeyAttrFlags`` (int32), ``KeyAttrDataFloat`` (float32, 4 per
-    RLE entry) and ``KeyAttrRefCount`` (int32). Mixamo Taunt.fbx uses
-    ``KeyAttrFlags=[8456]=0x2108`` (CUBIC + AUTO tangent + TIME_INDEPENDENT).
-    """
+ Reads ``KeyTime`` (int64 ktime), ``KeyValueFloat`` (float32; falls back to
+ ``KeyValue``), ``KeyAttrFlags`` (int32), ``KeyAttrDataFloat`` (float32, 4 per
+ RLE entry) and ``KeyAttrRefCount`` (int32). Mixamo Taunt.fbx uses
+ ``KeyAttrFlags=[8456]=0x2108`` (CUBIC + AUTO tangent + TIME_INDEPENDENT).
+ """
     time_elem = elem_find_first(curve_elem, b'KeyTime')
     if time_elem is None or not time_elem.props:
         return None
@@ -146,7 +146,7 @@ def _read_curve(curve_elem: FBXElem) -> Optional[KeyCurve]:
 
         if flags & (KEY_WEIGHTED_RIGHT | KEY_WEIGHTED_NEXT_LEFT):
             # Weights are two 0.4 _decimal_ fixed point values packed into a
-            # 32-bit float 
+            # 32-bit float (ufbx.c:14339-14355)
             packed = 0
             if p_attr + 2 < len(attrs_arr):
                 packed = struct.unpack('<I', struct.pack('<f', attrs_arr[p_attr + 2]))[0]
@@ -162,7 +162,7 @@ def _read_curve(curve_elem: FBXElem) -> Optional[KeyCurve]:
         elif flags & KEY_INTERP_CUBIC:
             interpolation = INTERP_CUBIC
             if flags & KEY_TANGENT_TCB:
-                # TCB tangents 
+                # TCB tangents (ufbx.c:14393-14412)
                 tcb_slope_left = 0.0
                 tcb_slope_right = 0.0
                 tcb_edge = False
@@ -183,11 +183,11 @@ def _read_curve(curve_elem: FBXElem) -> Optional[KeyCurve]:
                 next_slope_left = 0.0
                 next_weight_left = 0.333333
             elif flags & KEY_TANGENT_USER:
-                # User tangents : slopes stored in attrs;
+                # User tangents (ufbx.c:14414-14423): slopes stored in attrs;
                 # ufbx keeps them as-is (broken tangents → separate slopes).
                 pass
             else:
-                # AUTO tangent 
+                # AUTO tangent (ufbx.c:14427-14456)
                 if i > 0 and i + 1 < num_keys and key_time > prev_time and next_time > key_time:
                     if abs(slope_left + slope_right) <= 0.0001:
                         slope_left = slope_right = _solve_auto_tangent(
@@ -216,7 +216,7 @@ def _read_curve(curve_elem: FBXElem) -> Optional[KeyCurve]:
                 else:
                     slope_left = slope_right = 0.0
         else:
-            # Linear or unknown 
+            # Linear or unknown (ufbx.c:14474-14493)
             interpolation = INTERP_LINEAR
             weight_right = 0.333333
             next_weight_left = 0.333333
@@ -230,7 +230,7 @@ def _read_curve(curve_elem: FBXElem) -> Optional[KeyCurve]:
             else:
                 slope_right = next_slope_left = 0.0
 
-        # Set tangents 
+        # Set tangents (ufbx.c:14497-14513)
         if key_time > prev_time:
             delta = key_time - prev_time
             left_dx = weight_left * delta
@@ -271,7 +271,7 @@ def _read_curve(curve_elem: FBXElem) -> Optional[KeyCurve]:
 
 def _solve_tcb(slope_left: float, slope_right: float, edge: bool,
                tension: float, continuity: float, bias: float) -> Tuple[float, float]:
-    """Port of ufbxi_solve_tcb ."""
+    """Port of ufbxi_solve_tcb (ufbx.c:14215-14225)."""
     factor = 1.0 if edge else 0.5
     d00 = factor * (1.0 - tension) * (1.0 + bias) * (1.0 - continuity)
     d01 = factor * (1.0 - tension) * (1.0 - bias) * (1.0 + continuity)
@@ -284,12 +284,12 @@ def _solve_tcb(slope_left: float, slope_right: float, edge: bool,
 def _solve_auto_tangent(prev_time, time, next_time,
                         prev_value, value, next_value,
                         weight_left, weight_right, auto_bias, flags) -> float:
-    """Port of ufbxi_solve_auto_tangent ."""
+    """Port of ufbxi_solve_auto_tangent (ufbx.c:14106-14167)."""
     if flags & KEY_CLAMP:
         if min(abs(prev_value - value), abs(next_value - value)) <= 0.0:
             return 0.0
 
-    # Time-independent: initial slope = total difference 
+    # Time-independent: initial slope = total difference (ufbx.c:14116)
     slope = (next_value - prev_value) / (next_time - prev_time)
 
     if not (flags & KEY_TIME_INDEPENDENT):
@@ -331,7 +331,7 @@ def _solve_auto_tangent(prev_time, time, next_time,
 
 def _solve_auto_tangent_left(prev_time, time, prev_value, value,
                              weight_left, auto_bias, flags) -> float:
-    """Port of ufbxi_solve_auto_tangent_left ."""
+    """Port of ufbxi_solve_auto_tangent_left (ufbx.c:14169-14190)."""
     if flags & KEY_CLAMP_PROGRESSIVE:
         return 0.0
     if flags & KEY_CLAMP:
@@ -348,7 +348,7 @@ def _solve_auto_tangent_left(prev_time, time, prev_value, value,
 
 def _solve_auto_tangent_right(time, next_time, value, next_value,
                               weight_right, auto_bias, flags) -> float:
-    """Port of ufbxi_solve_auto_tangent_right ."""
+    """Port of ufbxi_solve_auto_tangent_right (ufbx.c:14192-14213)."""
     if flags & KEY_CLAMP_PROGRESSIVE:
         return 0.0
     if flags & KEY_CLAMP:
@@ -364,11 +364,11 @@ def _solve_auto_tangent_right(time, next_time, value, next_value,
 
 
 def _find_cubic_bezier_t(p1: float, p2: float, x0: float) -> float:
-    """Port of ufbxi_find_cubic_bezier_t .
+    """Port of ufbxi_find_cubic_bezier_t (ufbx.c:25014-25053).
 
-    Inverts the x(t) cubic to find t for the target time fraction x0 using
-    Newton-Raphson (3 unrolled iterations + up to 8 more).
-    """
+ Inverts the x(t) cubic to find t for the target time fraction x0 using
+ Newton-Raphson (3 unrolled iterations + up to 8 more).
+ """
     p1_3 = p1 * 3.0
     p2_3 = p2 * 3.0
     a = p1_3 - p2_3 + 1.0
@@ -405,11 +405,11 @@ def _find_cubic_bezier_t(p1: float, p2: float, x0: float) -> float:
 
 
 def evaluate_curve(curve: Optional[KeyCurve], time: float, default_value: float) -> float:
-    """Port of ufbx_evaluate_curve_flags .
+    """Port of ufbx_evaluate_curve_flags (ufbx.c:30832-30914).
 
-    Extrapolation is CONSTANT (Mixamo curves declare Pre/Post extrapolation
-    Constant; ufbx returns first/last key value outside the range).
-    """
+ Extrapolation is CONSTANT (Mixamo curves declare Pre/Post extrapolation
+ Constant; ufbx returns first/last key value outside the range).
+ """
     if curve is None:
         return default_value
     keys = curve.keys
@@ -492,9 +492,9 @@ _SHORT_KEY_MAP = {
 def _bone_name_for_curve_node(interp: FBXInterpreter, cn_uid: int) -> Optional[str]:
     """Find the bone name driven by an AnimationCurveNode.
 
-    The curve node connects to a Model via ``OP cn_uid, model_uid, prop``
-    where prop is e.g. ``Lcl Translation`` / ``Lcl Rotation``.
-    """
+ The curve node connects to a Model via ``OP cn_uid, model_uid, prop``
+ where prop is e.g. ``Lcl Translation`` / ``Lcl Rotation``.
+ """
     for ctype, src, dst, prop in interp._connections:
         if ctype == "OP" and src == cn_uid:
             obj = interp._objects.get(dst)
@@ -518,11 +518,11 @@ def _model_name(obj: FBXElem) -> str:
 def extract_animation_curves(interp: FBXInterpreter) -> Tuple[Dict[str, Dict[str, List[Optional[KeyCurve]]]], float, float]:
     """Collect per-bone animated curves from the first AnimationStack/Layer.
 
-    Returns ``(bone_curves, time_begin, time_end)`` where
-    ``bone_curves[bone_name][prop]`` = ``[X_curve, Y_curve, Z_curve]``
-    (each None if the axis is not animated) and prop is an FBX transform
-    property name (``Lcl Translation``, ``Lcl Rotation``, ...).
-    """
+ Returns ``(bone_curves, time_begin, time_end)`` where
+ ``bone_curves[bone_name][prop]`` = ``[X_curve, Y_curve, Z_curve]``
+ (each None if the axis is not animated) and prop is an FBX transform
+ property name (``Lcl Translation``, ``Lcl Rotation``,...).
+ """
     bone_curves: Dict[str, Dict[str, List[Optional[KeyCurve]]]] = {}
 
     # Find first AnimationStack
@@ -630,9 +630,9 @@ def _evaluate_transform_at_time(static: Dict[str, Any],
                                 time: float) -> Dict[str, Any]:
     """Evaluate a bone's transform props at *time* (ufbx_evaluate_transform port).
 
-    ``static``: from ``_read_node_local_props`` (short keys).
-    ``animated``: FBX prop name → [X, Y, Z] curves (or None per axis).
-    """
+ ``static``: from ``_read_node_local_props`` (short keys).
+ ``animated``: FBX prop name → [X, Y, Z] curves (or None per axis).
+ """
     props = dict(static)
     for fbx_name, short in _SHORT_KEY_MAP.items():
         curves = animated.get(fbx_name)
@@ -660,22 +660,22 @@ def _evaluate_transform_at_time(static: Dict[str, Any],
 def extract_evaluated_frames(fbx_path: str, fps: float = 30.0) -> Tuple:
     """Extract per-frame evaluated local TRS from FBX (pure Python).
 
-    Pure-py replacement for ``ufbx_adapter.extract_evaluated_frames``: parses
-    the FBX with ``fbx_reader``, evaluates every skeleton bone's local
-    transform at ``time = time_begin + f/fps`` using ufbx-equivalent curve
-    evaluation (cubic + AUTO tangent + PreRotation), and returns the same
-    5-tuple contract consumed by ``fbx_to_bsa.py``.
+ Pure-py replacement for ``ufbx_adapter.extract_evaluated_frames``: parses
+ the FBX with ``fbx_reader``, evaluates every skeleton bone's local
+ transform at ``time = time_begin + f/fps`` using ufbx-equivalent curve
+ evaluation (cubic + AUTO tangent + PreRotation), and returns the same
+ 5-tuple contract consumed by ``fbx_to_bsa.py``.
 
-    Returns:
-        ``(skeleton, frame_data, duration_sec, fps, prerotations)``
+ Returns:
+ ``(skeleton, frame_data, duration_sec, fps, prerotations)``
 
-        - ``skeleton``: ``FBXSkeleton``
-        - ``frame_data``: ``List[Dict[bone_name, ((tx,ty,tz), (qx,qy,qz,qw))]]``
-          per-frame bone locals (FBX native space, no conjugation, no scale)
-        - ``duration_sec``: total animation duration
-        - ``fps``: frame rate used
-        - ``prerotations``: ``Dict[bone_name, (rx,ry,rz)]`` in degrees
-    """
+ - ``skeleton``: ``FBXSkeleton``
+ - ``frame_data``: ``List[Dict[bone_name, ((tx,ty,tz), (qx,qy,qz,qw))]]``
+ per-frame bone locals (FBX native space, no conjugation, no scale)
+ - ``duration_sec``: total animation duration
+ - ``fps``: frame rate used
+ - ``prerotations``: ``Dict[bone_name, (rx,ry,rz)]`` in degrees
+ """
     root_elem, fbx_version = fbx_parse(fbx_path)
     interp = FBXInterpreter(root_elem, fbx_version)
     skeleton = interp.extract_skeleton()

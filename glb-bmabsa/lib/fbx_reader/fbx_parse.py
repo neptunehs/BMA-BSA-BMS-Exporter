@@ -75,7 +75,7 @@ def _create_array(data, length, array_type, array_stride, array_byteswap):
 def _decompress_and_insert_array(elem_props_data, index_to_set, compressed_array_args):
     """Decompress array data and insert the created array into the FBX tree being parsed.
 
-    This is usually called from a separate thread to the main thread."""
+ This is usually called from a separate thread to the main thread."""
     compressed_data, length, array_type, array_stride, array_byteswap = compressed_array_args
 
     # zlib.decompress releases the Global Interpreter Lock, so another thread can run code while waiting for the
@@ -89,12 +89,12 @@ def _decompress_and_insert_array(elem_props_data, index_to_set, compressed_array
 def unpack_array(read, array_type, array_stride, array_byteswap):
     """Unpack an array from an FBX file being parsed.
 
-    If the array data is compressed, the compressed data is combined with the other arguments into a tuple to prepare
-    for decompressing on a separate thread if possible.
+ If the array data is compressed, the compressed data is combined with the other arguments into a tuple to prepare
+ for decompressing on a separate thread if possible.
 
-    If the array data is not compressed, the array is created.
+ If the array data is not compressed, the array is created.
 
-    Returns (tuple, True) or (array, False)."""
+ Returns (tuple, True) or (array, False)."""
     length, encoding, comp_len = read_array_params(read)
 
     data = read(comp_len)
@@ -130,8 +130,8 @@ read_data_dict = {
 
 
 # FBX 7500 (aka FBX2016) introduces incompatible changes at binary level:
-#   * The NULL block marking end of nested stuff switches from 13 bytes long to 25 bytes long.
-#   * The FBX element metadata (end_offset, prop_count and prop_length) switch from uint32 to uint64.
+# * The NULL block marking end of nested stuff switches from 13 bytes long to 25 bytes long.
+# * The FBX element metadata (end_offset, prop_count and prop_length) switch from uint32 to uint64.
 def init_version(fbx_version):
     global _BLOCK_SENTINEL_LENGTH, _BLOCK_SENTINEL_DATA, read_fbx_elem_start
 
@@ -182,8 +182,8 @@ def read_elem(read, tell, use_namedtuple, decompress_array_func, tell_file_offse
     local_end_offset = end_offset - tell_file_offset
 
     if pos < local_end_offset:
-        # The default BufferedReader used when `open()`-ing files in 'rb' mode has to get the raw stream position from
-        # the OS every time its tell() function is called. This is about 10 times slower than the tell() function of
+        # The default BufferedReader used when `open`-ing files in 'rb' mode has to get the raw stream position from
+        # the OS every time its tell function is called. This is about 10 times slower than the tell function of
         # BytesIO objects, so reading chunks of bytes from the file into memory at once and exposing them through
         # BytesIO can give better performance. We know the total size of each element's subtree so can read entire
         # sub-trees into memory at a time.
@@ -211,7 +211,7 @@ def read_elem(read, tell, use_namedtuple, decompress_array_func, tell_file_offse
             tell_file_offset = pos
             sub_tree_end = block_bytes_remaining - _BLOCK_SENTINEL_LENGTH
         else:
-            # The `tell` function is unchanged, so starts at the value returned by `tell()`, which is still `pos`
+            # The `tell` function is unchanged, so starts at the value returned by `tell`, which is still `pos`
             # because no reads have been made since then.
             start_sub_pos = pos
             sub_tree_end = local_end_offset - _BLOCK_SENTINEL_LENGTH
@@ -238,9 +238,9 @@ def read_elem(read, tell, use_namedtuple, decompress_array_func, tell_file_offse
 
 def parse_version(fn):
     """
-    Return the FBX version,
-    if the file isn't a binary FBX return zero.
-    """
+ Return the FBX version,
+ if the file isn't a binary FBX return zero.
+ """
     with open(fn, 'rb') as f:
         read = f.read
 
@@ -253,15 +253,15 @@ def parse_version(fn):
 def parse(fn, use_namedtuple=True):
     """Parse an FBX file (binary or ASCII) into an ``FBXElem`` tree.
 
-    Dispatches on the file header: binary magic ``Kaydara FBX Binary`` →
-    binary parser; ASCII text (``; FBX ...`` comment or
-    ``FBXHeaderExtension:``) → ASCII parser. Raises ``IOError`` otherwise.
+ Dispatches on the file header: binary magic ``Kaydara FBX Binary`` →
+ binary parser; ASCII text (``; FBX...`` comment or
+ ``FBXHeaderExtension:``) → ASCII parser. Raises ``IOError`` otherwise.
 
-    Returns:
-        ``(root_elem, fbx_version)`` — ``root_elem`` is an ``FBXElem`` whose
-        ``elems`` are the top-level sections (FBXHeaderExtension, Objects,
-        Connections, ...).
-    """
+ Returns:
+ ``(root_elem, fbx_version)`` — ``root_elem`` is an ``FBXElem`` whose
+ ``elems`` are the top-level sections (FBXHeaderExtension, Objects,
+ Connections,...).
+ """
     with open(fn, 'rb') as f:
         head = f.read(len(_HEAD_MAGIC))
         if head == _HEAD_MAGIC:
@@ -306,27 +306,27 @@ def _parse_binary(fn, use_namedtuple=True):
 # ── ASCII FBX parser ──────────────────────────────────────────────────
 #
 # Ported from the FBX ASCII grammar (ufbx parses the same grammar,
-# ). ASCII FBX is a text format:
+# ufbx.c:9404-10694). ASCII FBX is a text format:
 #
-#     ; FBX 7.4.0 project file
-#     FBXHeaderExtension:  {
-#         FBXVersion: 7400
-#     }
-#     Objects:  {
-#         Model: 12345, "Model::Hips", "LimbNode" {
-#             Properties70:  {
-#                 P: "Lcl Translation", "Lcl Translation", "", "A", 0, 0, 0
-#             }
-#         }
-#         Geometry: 54321, "Geometry::Mesh", "Mesh" {
-#             Vertices: *24 {
-#                 a: 0,0,0, 1,1,1
-#             }
-#         }
-#     }
-#     Connections:  {
-#         C: "OO", 12345, 0
-#     }
+#; FBX 7.4.0 project file
+# FBXHeaderExtension: {
+# FBXVersion: 7400
+# }
+# Objects: {
+# Model: 12345, "Model::Hips", "LimbNode" {
+# Properties70: {
+# P: "Lcl Translation", "Lcl Translation", "", "A", 0, 0, 0
+# }
+# }
+# Geometry: 54321, "Geometry::Mesh", "Mesh" {
+# Vertices: *24 {
+# a: 0,0,0, 1,1,1
+# }
+# }
+# }
+# Connections: {
+# C: "OO", 12345, 0
+# }
 #
 # The parser tokenizes the text and builds the same ``FBXElem`` structure as
 # the binary parser (``id``/``props``/``props_type``/``elems``) so all
@@ -417,7 +417,7 @@ class _AsciiStream:
                 self.pos += 1
                 return ''.join(out)
             if c == '&':
-                # XML-like entities: &quot; &cr; &lf; 
+                # XML-like entities: &quot; &cr; &lf; (ufbx.c:9823-9867)
                 if text.startswith('&quot;', self.pos):
                     out.append('"')
                     self.pos += 6
@@ -492,7 +492,7 @@ class _AsciiStream:
             word = self._read_word()
             if not word:
                 raise IOError(f"Unexpected character {c!r} in ASCII FBX at offset {self.pos}")
-            # A word followed by ':' is an element NAME 
+            # A word followed by ':' is an element NAME (ufbx.c:9761-9767)
             save = self.pos
             self._skip_ws_comments()
             if self.pos < self.n and self.text[self.pos] == ':':
@@ -508,9 +508,9 @@ class _AsciiStream:
 def _parse_ascii_array_values(stream: _AsciiStream):
     """Parse ``{ values }`` array body (after '{') until '}'.
 
-    Handles both post-7000 plain comma-separated values and pre-7000
-    ``a: 0,0,0`` labeled lines (NAME tokens are skipped).
-    """
+ Handles both post-7000 plain comma-separated values and pre-7000
+ ``a: 0,0,0`` labeled lines (NAME tokens are skipped).
+ """
     values = []
     all_int = True
     any_value = False
@@ -528,7 +528,7 @@ def _parse_ascii_array_values(stream: _AsciiStream):
             if tok.value in ('{', '*'):
                 raise IOError("Nested array not supported in ASCII FBX")
         if tok.type == 'name':
-            # pre-7000 line label (a: / b: ...) — skip
+            # pre-7000 line label (a: / b:...) — skip
             stream.next_token()
             continue
         stream.next_token()
@@ -562,8 +562,8 @@ def _parse_ascii_array_values(stream: _AsciiStream):
 def _parse_ascii_node(stream: _AsciiStream):
     """Parse one ``NAME: values... { children }`` element.
 
-    Returns ``FBXElem`` or ``None`` at EOF.
-    """
+ Returns ``FBXElem`` or ``None`` at EOF.
+ """
     tok = stream.peek_token()
     if tok.type == 'eof':
         return None
@@ -594,7 +594,7 @@ def _parse_ascii_node(stream: _AsciiStream):
                 stream.next_token()
                 continue
             if tok.value == '*':
-                # Array value: *N { ... }
+                # Array value: *N {... }
                 stream.next_token()
                 cnt_tok = stream.next_token()
                 brace_tok = stream.next_token()

@@ -7,41 +7,37 @@ King's Bounty: Crossworlds ``.bsa`` file (v2.0), mirroring
 ``fbx_to_bsa.py`` production conventions EXACTLY.
 
 Usage:
-    python scripts/glb_to_bsa.py anim.glb model.bma output.bsa [options]
+ python glb_to_bsa.py anim.glb model.bma output.bsa [options]
 
 Options:
-    --game-scale N   Position divisor (default 75 — Blender keeps the
-                     animation channel locals in the FBX's native cm frame,
-                     so the FBX path's 75 applies directly; all-metre GLBs
-                     (bma_to_glb / mesh2motion) use 0.75 = 75/100).
-    --fps N          Frame rate for sampling (default 30).
+ --game-scale N Position divisor (default 0.75 — glTF METRES; FBX cm
+ path uses 75, so 75/100 = 0.75 gives identical game
+ units; ).
+ --fps N Frame rate for sampling (default 30).
 
-Conventions mirrored from the FBX path (forward GLB/BSA production conventions):
-  - Per-frame per-bone locals: Ry180 conjugation quat(-qx,qy,-qz,qw),
-    pos(-tx/gs, ty/gs, -tz/gs).
-  - 3 dummy identities prepended (Scene Root / rootdummy / bone01).
-  - BSA v2.0 (version_lo=0, version_hi=2, no trail).
-  - Bone-name matching: BMA names ↔ glTF node names (direct, then reverse
-    of the pipeline renames, then ``mixamorig:`` prefix fallback).
+Conventions mirrored from the FBX path :
+ - Per-frame per-bone locals: S=diag(1,1,-1) conjugation quat(-qx,-qy,qz,qw),
+ pos(tx/gs, ty/gs, -tz/gs). (2026-09-28 RH→LH mirror; helper shared with
+ fbx_to_bsa.)
+ - 3 dummy identities prepended (Scene Root / rootdummy / bone01).
+ - BSA v2.0 (version_lo=0, version_hi=2, no trail).
+ - Bone-name matching: BMA names ↔ glTF node names (direct, then reverse
+ of the pipeline renames, then ``mixamorig:`` prefix fallback).
 
 glTF animation sampling
 =======================
 Channels reference a sampler (input = time accessor, output = per-key
-value, interpolation LINEAR/STEP).  The per-node LOCAL TRS from the
-channels is composed through the glTF node hierarchy (including the
-Armature root node, which carries Blender's Z-up→Y-up rotation + cm→m
-scale) to obtain per-frame WORLD matrices in glTF Y-up metres.  BSA
-locals are then derived as ``local = world[child] × inv(world[parent])``
-(root real bone uses its own world, i.e. the armature transform is folded
-into it).  Calibration: game_scale 75 applies to the FBX cm frame of
-Blender-exported channels (0.75 = 75/100 for all-metre GLBs), and glTF
-column-major matrices are transposed to the pipeline's row-major layout
-with T at [3,7,11].
-
-The root-bone ×100 recovery is ADAPTIVE: Blender-exported roots carry a
-0.01 scale baked into their world rotation block (rs≈0.01 → ×100 to
-recover the cm frame), while all-metre roots (bma_to_glb output /
-mesh2motion) are rs≈1.0 (→ no ×100).
+value, interpolation LINEAR/STEP). The per-node LOCAL TRS from the
+channels is composed through the glTF node hierarchy (including, for
+Blender-exported files, an Armature root node that carries the Z-up→Y-up
+rotation + cm→m scale) to obtain per-frame WORLD matrices in glTF Y-up
+metres. BSA locals are then derived as
+``local = world[child] × inv(world[parent])`` (root real bone uses its own
+world) — see and
+. 2026-08-07 variant D: the root bone ×100
+is ADAPTIVE — Blender-exported roots carry rs≈0.01 in the world rotation
+block (→ ×100 to recover the FBX cm frame), bma_to_glb variant D /
+mesh2motion roots are rs≈1.0 all-metre (→ no ×100).
 
 glTF quaternions are (x,y,z,w); the engine convention is also (x,y,z,w).
 CUBICSPLINE samplers are approximated with LINEAR (PRD open question;
@@ -154,9 +150,9 @@ def _mat_to_quat_trans(m: List[float]) -> Tuple[Tuple[float, float, float],
                                                  Tuple[float, float, float, float]]:
     """Extract (pos, quat) from a 4x4 row-major matrix.
 
-    COLUMN-vector convention: translation at [3,7,11] (glTF world/local
-    matrices).  Quaternion extraction mirrors mathutils_lite.Matrix4.
-    """
+ COLUMN-vector convention: translation at [3,7,11] (glTF world/local
+ matrices). Quaternion extraction mirrors mathutils_lite.Matrix4.
+ """
     tx, ty, tz = m[3], m[7], m[11]
     r00, r01, r02 = m[0], m[1], m[2]
     r10, r11, r12 = m[4], m[5], m[6]
@@ -199,7 +195,7 @@ def _mat_to_quat_trans(m: List[float]) -> Tuple[Tuple[float, float, float],
 
 def _node_rest_local(gltf: dict, node: dict) -> List[float]:
     """Static node local matrix (row-major 16 floats, COLUMN-vector layout:
-    translation at [3,7,11])."""
+ translation at [3,7,11])."""
     if node.get("matrix"):
         flat = node["matrix"]
         # glTF matrix is column-major: flat[c*4+r] = M[r][c]
@@ -223,9 +219,9 @@ def _node_rest_local(gltf: dict, node: dict) -> List[float]:
 
 def _sample_channel(gltf: dict, buf: bytes, sampler: dict, path: str,
                     time: float) -> Optional[Tuple[float, ...]]:
-    """Sample a glTF channel at *time* (seconds).  LINEAR default,
-    STEP supported, CUBICSPLINE approximated with LINEAR.  *path* is the
-    target path ('translation'/'rotation'/'scale') — quaternions use SLERP."""
+    """Sample a glTF channel at *time* (seconds). LINEAR default,
+ STEP supported, CUBICSPLINE approximated with LINEAR. *path* is the
+ target path ('translation'/'rotation'/'scale') — quaternions use SLERP."""
     interp = sampler.get("interpolation", "LINEAR")
     times = read_scalar_times(gltf, sampler["input"], buf)
     output = read_acc(gltf, sampler["output"], buf)
@@ -233,7 +229,7 @@ def _sample_channel(gltf: dict, buf: bytes, sampler: dict, path: str,
         return None
 
     # CUBICSPLINE: glTF stores 3×count output elements per key
-    # (in-tangent, VALUE, out-tangent).  We approximate with LINEAR on the
+    # (in-tangent, VALUE, out-tangent). We approximate with LINEAR on the
     # VALUE elements only (the documented PRD limitation) — reading
     # output[lo]/output[hi] directly would sample tangent vectors, silently
     # corrupting the result.
@@ -263,7 +259,7 @@ def _sample_channel(gltf: dict, buf: bytes, sampler: dict, path: str,
     b = output[out_stride * hi + out_off]
 
     # Quaternion channels: SLERP with shortest-path sign handling, matching
-    # the engine's D3DXQuaternionSlerp (and ufbx's evaluate).  Component-wise
+    # the engine's D3DXQuaternionSlerp (and ufbx's evaluate). Component-wise
     # lerp+normalize is WRONG when consecutive keys are nearly antipodal
     # (sign flip) — it produces a degenerate intermediate quaternion.
     # glTF LINEAR rotation interpolation is defined as slerp in practice;
@@ -305,14 +301,14 @@ def _sample_channel(gltf: dict, buf: bytes, sampler: dict, path: str,
 
 def build_node_channels(gltf: dict, buf: bytes
                         ) -> Tuple[Dict[int, dict], float, float]:
-    """Group animation channels by node → {path: (sampler, ...)}.
+    """Group animation channels by node → {path: (sampler,...)}.
 
-    Returns (channels_by_node, duration, t0) where duration = last key time
-    − first key time and t0 = earliest key time across all samplers.
-    Blender's glTF export shifts the imported FBX key grid by +1 frame
-    (keys at t=0.0417..5.2083 for the FBX's native 0..5.1667), so sampling
-    on ``t0 + k/fps`` reproduces the FBX path's ``t = k/fps`` grid.
-    """
+ Returns (channels_by_node, duration, t0) where duration = last key time
+ − first key time and t0 = earliest key time across all samplers.
+ Blender's glTF export shifts the imported FBX key grid by +1 frame
+ (keys at t=0.0417..5.2083 for the FBX's native 0..5.1667), so sampling
+ on ``t0 + k/fps`` reproduces the FBX path's ``t = k/fps`` grid.
+ """
     anims = gltf.get("animations", [])
     if not anims:
         raise GlbError("No animations found in GLB")
@@ -342,10 +338,10 @@ def _local_at(gltf: dict, buf: bytes, node: dict,
               channels: Dict[str, dict], time: float) -> List[float]:
     """Animated local matrix for *node* at *time* (row-major 16 floats).
 
-    Uses animation channels for translation/rotation/scale when present,
-    else the node's static TRS (rest pose).  *channels* is the resolved
-    ``{path: sampler}`` dict for this node.
-    """
+ Uses animation channels for translation/rotation/scale when present,
+ else the node's static TRS (rest pose). *channels* is the resolved
+ ``{path: sampler}`` dict for this node.
+ """
     # Start from static
     t = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     tr = node.get("translation", [0, 0, 0])
@@ -381,13 +377,13 @@ def extract_gltf_worlds(gltf: dict, buf: bytes, fps: float,
                                    List[List[List[float]]], int]:
     """Compute per-frame LOCAL and WORLD matrices for every node.
 
-    Returns ``(node_names, locals_per_frame, worlds_per_frame, frame_count)``
-    where each entry is a 16-float row-major matrix (COLUMN-vector
-    convention, translation at [3,7,11]).  Locals come from the animation
-    channels (node TRS); worlds are composed parent-first.  Sampled on a
-    uniform grid ``t = t0 + k/fps`` (t0 = earliest GLB key time, so the
-    grid matches the FBX path's ``t = k/fps`` evaluation).
-    """
+ Returns ``(node_names, locals_per_frame, worlds_per_frame, frame_count)``
+ where each entry is a 16-float row-major matrix (COLUMN-vector
+ convention, translation at [3,7,11]). Locals come from the animation
+ channels (node TRS); worlds are composed parent-first. Sampled on a
+ uniform grid ``t = t0 + k/fps`` (t0 = earliest GLB key time, so the
+ grid matches the FBX path's ``t = k/fps`` evaluation).
+ """
     names = node_names(gltf)
     nodes = gltf.get("nodes", [])
     n = len(nodes)
@@ -432,10 +428,10 @@ def extract_gltf_worlds(gltf: dict, buf: bytes, fps: float,
 def _reverse_mesh2motion(tb: str) -> Optional[str]:
     """Reverse of glb_to_bma._normalize_mesh2motion_name.
 
-    ``L UpperArm`` → ``upperarm_l``, ``R UpperArm`` → ``upperarm_r``,
-    ``L LowerArm`` → ``lowerarm_l``, ``L Thigh`` → ``thigh_l``, etc.
-    Returns None when *tb* is not a ``L/R <Base>`` pipeline name.
-    """
+ ``L UpperArm`` → ``upperarm_l``, ``R UpperArm`` → ``upperarm_r``,
+ ``L LowerArm`` → ``lowerarm_l``, ``L Thigh`` → ``thigh_l``, etc.
+ Returns None when *tb* is not a ``L/R <Base>`` pipeline name.
+ """
     parts = tb.split(None, 1)
     if len(parts) != 2 or parts[0] not in ("L", "R"):
         return None
@@ -452,15 +448,15 @@ def build_name_map(bma_names: List[str], gltf_names: List[str]
                    ) -> Dict[str, Optional[str]]:
     """Map BMA bone names → glTF node names.
 
-    Matching order:
-      1. exact
-      2. ``mixamorig:`` prefix fallback
-      3. reverse of the Mixamo pipeline renames (``L UpperArm``→``LeftArm``)
-      4. reverse of the mesh2motion renames (``L UpperArm``→``upperarm_l``)
-         — a mesh2motion GLB whose nodes keep ``upperarm_l`` names must
-         still map, otherwise the bone silently becomes identity ("T-pose"
-         masking a mapping failure).
-    """
+ Matching order :
+ 1. exact
+ 2. ``mixamorig:`` prefix fallback
+ 3. reverse of the Mixamo pipeline renames (``L UpperArm``→``LeftArm``)
+ 4. reverse of the mesh2motion renames (``L UpperArm``→``upperarm_l``)
+ — a mesh2motion GLB whose nodes keep ``upperarm_l`` names must
+ still map, otherwise the bone silently becomes identity ("T-pose"
+ masking a mapping failure).
+ """
     name_map: Dict[str, Optional[str]] = {}
     for tb in bma_names:
         if tb in gltf_names:
@@ -505,12 +501,34 @@ def main() -> None:
     parser.add_argument("glb", help="Input animation GLB/glTF")
     parser.add_argument("skeleton", help="BMA file (.bma) — bone names/count")
     parser.add_argument("output", help="Output BSA file")
-    parser.add_argument("--game-scale", type=float, default=75.0,
-                        help="Position divisor (default 75 — glTF animation "
-                             "channel locals are in the FBX's native cm frame, "
-                             "so the FBX path's 75 applies directly)")
+    parser.add_argument("--game-scale", type=float, default=None,
+                        help="Explicit position divisor. If omitted, an auto value is "
+                             "used (see --auto-scale / --bma-ref-scale).")
+    parser.add_argument("--auto-scale", default=None, metavar="REF_BMA",
+                        help="cross-rig SIZE ref only (same-rig skeleton required): "
+                             "gs = GLB mesh Yspan / ref BMA head v_end Y "
+                             "(same formula as `glb_to_bma --auto-scale`). Use when the "
+                             "paired BMA was also made with `--auto-scale REF`. "
+                             "This selects the *size* reference only — it does NOT "
+                             "retarget an animation from a different skeleton; for that "
+                             "use `npz_to_bsa`. "
+                             "Model size is then multiplied by --auto-scale-factor.")
+    parser.add_argument("--auto-scale-factor", type=float, default=1.0,
+                        help="Post-auto model-size multiplier (default 1.0; may be <1). "
+                             "gs /= factor, so 2.0 makes the model 2x larger.")
+    parser.add_argument("--bma-ref-scale", type=float, default=None,
+                        help="SAME-RIG auto: gs = (input mesh Yspan / paired BMA mesh "
+                             "Yspan) / factor — model size = BMA size x factor (factor 1.0 "
+                             "= exactly match the paired BMA). DEFAULT when neither "
+                             "--game-scale nor --auto-scale is given (factor 1.0).")
     parser.add_argument("--fps", type=float, default=30.0,
                         help="Frame rate (default 30)")
+    parser.add_argument("--allow-rig-mismatch", action="store_true", default=False,
+                        help="Write anyway when the same-rig guard detects a skeleton "
+                             "mismatch (share of disagreeing bone lengths above 20 percent). This "
+                             "legacy path transplants the source locals verbatim and does "
+                             "NOT retarget, so the result will be wrong unless you really "
+                             "know the two skeletons agree. Use npz_to_bsa instead.")
     args = parser.parse_args()
 
     if not args.skeleton.lower().endswith(".bma"):
@@ -555,8 +573,8 @@ def main() -> None:
     if unmatched:
         # HARD ERROR, not a warning: an unmapped bone silently becomes an
         # identity local in the BSA → a "T-pose" BSA that MASKs the mapping
-        # failure (the skeleton renders but never animates).  The user must
-        # see this loudly.  (The 3 dummy bones are already stripped; the
+        # failure (the skeleton renders but never animates). The user must
+        # see this loudly. (The 3 dummy bones are already stripped; the
         # Taunt fixture maps 65/65.)
         print(f"  [error] Unmatched bones: {unmatched[:20]}"
               f"{'...' if len(unmatched) > 20 else ''}", file=sys.stderr)
@@ -579,23 +597,38 @@ def main() -> None:
     mapped_node_indices = {name_to_idx[g] for g in mapped_gltf_names
                            if g in name_to_idx}
 
-    # Build conjugated frames.  The glTF animation CHANNELS carry each
+    # Build conjugated frames. The glTF animation CHANNELS carry each
     # node's parent-relative local TRS — the same quantity the FBX path's
-    # ufbx_evaluate_transform returns.  Blender's export keeps bone/anim
+    # ufbx_evaluate_transform returns. Blender's export keeps bone/anim
     # values in the FBX's native cm frame (the armature node carries the
     # cm→m scale 0.01 and the Z-up→Y-up rotation), so the channel locals
     # already match the FBX locals and are conjugated + divided by
     # game_scale exactly like fbx_to_bsa.
     #
-    # The ROOT real bone (Hips) is a child of the Armature node in glTF but
-    # of dummy bone01 (identity) in the engine hierarchy.  Its channel local
-    # is relative to the armature — we must use its WORLD (which folds the
-    # armature transform in) so the engine's composition reproduces the FBX
-    # world.  Other bones' parents are real bones, so channel locals are
-    # used directly.  The ×100 recovery below is adaptive: rs≈0.01 (Blender
-    # Armature bake) → ×100; rs≈1.0 (all-metre bma_to_glb / mesh2motion) →
-    # no ×100.
-    gs = args.game_scale
+    # The ROOT real bone (Hips) is a child of the Armature node in
+    # Blender-exported GLB (or the scene root itself in bma_to_glb variant
+    # D / mesh2motion output) but of dummy bone01 (identity) in the engine
+    # hierarchy. Its channel local is relative to that parent — we must
+    # use its WORLD (which folds the parent transform in) so the engine's
+    # composition reproduces the FBX world. Other bones' parents are real
+    # bones, so channel locals are used directly. The ×100 below is
+    # adaptive: rs≈0.01 (Blender Armature bake) → ×100; rs≈1.0 (all-metre
+    # variant D / mesh2motion) → no ×100.
+    if args.game_scale is not None:
+        gs = args.game_scale
+        print(f"[info] --game-scale={gs:.4f} (explicit)")
+    elif args.auto_scale:
+        from auto_game_scale import compute_game_scale, source_head_y_from_bma
+        _h = source_head_y_from_bma(args.auto_scale)
+        gs = compute_game_scale(args.glb, _h) / args.auto_scale_factor
+        print(f"[info] auto (cross-rig): ref head Y={_h:.4f}, "
+              f"x factor {args.auto_scale_factor:g} -> --game-scale={gs:.4f}")
+    else:
+        from auto_game_scale import same_rig_game_scale, target_mesh_yspan
+        _f = args.bma_ref_scale if args.bma_ref_scale is not None else 1.0
+        gs = same_rig_game_scale(target_mesh_yspan(args.glb), args.skeleton) / _f
+        print(f"[info] auto (same-rig BMA ref): input/BMA mesh x factor {_f:g} "
+              f"-> --game-scale={gs:.4f}")
     frames = []
     for f_idx in range(frame_count):
         locals_m = locals_all[f_idx]
@@ -613,17 +646,18 @@ def main() -> None:
                 # identical to the FBX local
                 local_m = locals_m[nidx]
             else:
-                # Root real bone: use its WORLD.  The world translation is
-                # in glTF metres.  For Blender-exported GLB the world also
+                # Root real bone: use its WORLD. The world translation is
+                # in glTF metres. For Blender-exported GLB the world also
                 # folds in the Armature cm→m scale 0.01 (baked into the
                 # rotation block) — multiply by 100 to recover the FBX cm
                 # frame so the game_scale (75, FBX cm) applies uniformly.
-                # The ×100 is ADAPTIVE: detect whether the root world
-                # rotation block carries the Blender 0.01 bake (rs≈0.01)
-                # vs. no scale (rs≈1.0 — bma_to_glb / mesh2motion all-metre
-                # output).  The renormalisation (÷rs) is unconditional (a
-                # no-op at rs≈1.0) so the extracted quaternion is always a
-                # pure rotation.
+                # 2026-08-07 variant D: the ×100 is ADAPTIVE. Detect
+                # whether the root world rotation block carries the Blender
+                # 0.01 bake (rs≈0.01) vs. no scale (rs≈1.0 — bma_to_glb
+                # variant D / mesh2motion all-metre output). The
+                # renormalisation (÷rs) is unconditional (a no-op at
+                # rs≈1.0) so the extracted quaternion is always a pure
+                # rotation (mirrors glb_to_bma._ibm_to_wb).
                 local_m = list(worlds[nidx])
                 c0 = math.sqrt(local_m[0]*local_m[0] + local_m[4]*local_m[4] + local_m[8]*local_m[8])
                 c1 = math.sqrt(local_m[1]*local_m[1] + local_m[5]*local_m[5] + local_m[9]*local_m[9])
@@ -638,15 +672,25 @@ def main() -> None:
                     local_m[3] *= 100.0
                     local_m[7] *= 100.0
                     local_m[11] *= 100.0
-                # else: rs≈1.0 (bma_to_glb / mesh2motion, metres) — no ×100;
-                # the metre translation is divided by game_scale below
-                # exactly like every other bone.
+                # else: rs≈1.0 (bma_to_glb variant D / mesh2motion,
+                # metres) — no ×100; the metre translation is divided by
+                # game_scale (0.75 for variant D GLB) below exactly like
+                # every other bone.
             pos, quat = _mat_to_quat_trans(local_m)
             cq = _conjugate_quat(quat)
             cp = _conjugate_pos(pos)
             cp = (cp[0] / gs, cp[1] / gs, cp[2] / gs)
             frame_bones.append((cp, cq))
         frames.append(frame_bones)
+
+    # Same-rig guard (2026-10-20) — parity with the in-tree pipeline module.
+    # Contract: the pipeline contract "续（2026-10-20，legacy 同 rig 契约 + 守卫）" (c)/(e);
+    # criterion: the BSA format notes "同 rig 判据：逐骨'局部平移比 + 离群占比'".
+    from same_rig_guard import enforce as _enforce_same_rig
+    if not _enforce_same_rig(args.skeleton, frames[0],
+                             srclabel=os.path.basename(args.glb),
+                             allow_mismatch=args.allow_rig_mismatch):
+        sys.exit(1)
 
     header = {
         "version_lo": 0,

@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
 """
-BMS Writer — write King's Bounty: Crossworlds .bms (static mesh) files
-from WaveFront .obj data, optionally preserving material/tail data via
+BMS Writer — write King's Bounty: Crossworlds.bms (static mesh) files
+from WaveFront.obj data, optionally preserving material/tail data via
 companion α JSON.
 
 Usage:
-    python bms_writer.py input.obj output.bms [options]
+ python bms_writer.py input.obj output.bms [options]
 
 Options:
-    --flip-v           Flip V texture coordinate (default: True).
-    --tex TEXTURE      Diffuse texture name (default: "texture.tga").
-    --tex-specular TX  Specular texture name; non-empty → k_specularenvspecmask
-                        11-entry material block (default: empty → k_diffuse).
-    --version HEX      BMS file version in hex (default: 0x00040008).
-    --vfmt N           Vertex format: 1 (16 B) or 5 (24 B); default 1.
-    --alpha JSON       α JSON from bma_reader --alpha (or bms_reader --alpha for BMS);
-                        preserves material_data and tail_data for roundtrip.
+ --flip-v Flip V texture coordinate (default: True).
+ --tex TEXTURE Diffuse texture name (default: "texture.tga").
+ --tex-specular TX Specular texture name; non-empty → k_specularenvspecmask
+ 11-entry material block (default: empty → k_diffuse).
+ --version HEX BMS file version in hex (default: 0x00040008).
+ --vfmt N Vertex format: 1 (16 B) or 5 (24 B); default 1.
+ --alpha JSON α JSON from bma_reader --alpha (or bms_reader --alpha for BMS);
+ preserves material_data and tail_data for roundtrip.
 
-Format reference:
-    - BMA/BMS binary layout — labels (hashed section markers), vertex formats,
-      adaptive scaling, material block layout (see module docstrings).
+Format reference: (format definition);
+ for the shared vertex/material layout.
 """
 
 from __future__ import annotations
@@ -38,7 +37,7 @@ from typing import List, Tuple, Optional
 # Constants
 # ──────────────────────────────────────────────────────────────────────
 
-# Section label hash: lowercase char, rotate by pos%32, XOR accumulate
+# Engine label hash (the engine): lowercase char, rotate by pos%32, XOR accumulate
 def label_hash(s: str) -> int:
     h = 0
     for i, ch in enumerate(s):
@@ -54,7 +53,8 @@ LABEL_MESH_VERTICES     = label_hash("MeshVerticesStatic")  # 0x00867C6B
 LABEL_MESH_INDICES      = label_hash("MeshIndices")         # 0x000141FB
 
 FLAG_ADAPTIVE = 0x20000000
-MESH_UV_SCALE = 2048.0  # game-fixed UV quantization scale (short2 → 2048 units per texel)
+MESH_UV_SCALE = 2048.0  # UV divisor used by the game files (engine-side constant
+                        # not yet located; corpus-measured)
 
 # Vertex format IDs (as seen in game files)
 VFMT_PACKPOS = 1  # VFMT 1: packed pos + normal + UV (16 B)
@@ -85,18 +85,18 @@ class ObjData:
 
 def parse_obj(path: str, flip_v: bool = False) -> ObjData:
     """
-    Parse a WaveFront OBJ file.
+ Parse a WaveFront OBJ file.
 
-    Args:
-        path: Path to .obj file.
-        flip_v: If True, apply ``v = 1.0 - v``.
+ Args:
+ path: Path to.obj file.
+ flip_v: If True, apply ``v = 1.0 - v``.
 
-    Returns:
-        An ObjData instance.
+ Returns:
+ An ObjData instance.
 
-    Raises:
-        FileNotFoundError, ValueError on parse errors.
-    """
+ Raises:
+ FileNotFoundError, ValueError on parse errors.
+ """
     obj = ObjData()
     line_no = 0
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -146,7 +146,7 @@ def parse_obj(path: str, flip_v: bool = False) -> ObjData:
 
             elif cmd == "f":
                 # Support "f v1 v2 v3", "f v1/vt1 v2/vt2 v3/vt3",
-                # "f v1/vt1/vn1 ..." and "f v1//vn1 ..."
+                # "f v1/vt1/vn1..." and "f v1//vn1..."
                 def _parse_vertex(token: str) -> Tuple[int, int, int]:
                     """Parse a single vertex reference like 'v', 'v/t', 'v/t/n', 'v//n'."""
                     subs = token.split("/")
@@ -179,9 +179,9 @@ def parse_obj(path: str, flip_v: bool = False) -> ObjData:
 def _compute_flat_normals(obj: ObjData) -> List[Tuple[float, float, float]]:
     """Compute per-vertex normals as the average of incident face normals.
 
-    Expects faces to be triangulated (obj.faces is a flat list of vertex
-    references where every consecutive triple forms a triangle).
-    """
+ Expects faces to be triangulated (obj.faces is a flat list of vertex
+ references where every consecutive triple forms a triangle).
+ """
     normals: List[Tuple[float, float, float]] = [(0.0, 0.0, 0.0)] * len(
         obj.positions
     )
@@ -240,26 +240,37 @@ def _compute_flat_normals(obj: ObjData) -> List[Tuple[float, float, float]]:
 # BMS Packing Helpers
 # ──────────────────────────────────────────────────────────────────────
 
+def _clamp_s16(v: int) -> int:
+    """Clamp to the signed 16-bit range positions are read back with."""
+    if v < -32768:
+        return -32768
+    if v > 32767:
+        return 32767
+    return v
+
+
 def compute_adaptive_scale(positions: List[Tuple[float, float, float]]) -> float:
     """
-    Compute the adaptive mainscale for BMS.
+ Compute the adaptive mainscale for a static.bms.
 
-    Uses the adaptive position encoding::
+ Static.bms files use the mesh-kind rule ::
 
-        packed = coord * scale
+ packed = (1.0 + coord) * scale / 2 #.bms (static)
+ packed = coord * scale #.bma (skinned) -- not this writer
 
-    The 4th component stores scale truncated to (s16), so the effective
-    per-vertex scale is ``int(scale)``.  Keep ``int(scale) ≤ 65535``
-    so the 4th-component storage does not overflow.
+ The 4th component stores scale truncated to (s16), so the effective
+ per-vertex scale is ``int(scale)``. Keep ``int(scale) ≤ 65535``
+ so the 4th-component storage does not overflow.
 
-    Strategy:
-      Set scale so that the maximum coordinate reaches ≈ TARGET_MAX,
-      giving full 16-bit range utilisation::
+ Strategy:
+ Set scale so that the coordinate SPAN fills TARGET_MAX::
 
-        scale = TARGET_MAX / max_abs
+ scale = TARGET_MAX / max_abs
 
-    clamped to the maximum storable in an s16 (65535 as unsigned).
-    """
+ then cap it so the largest raw value ``(1 + max_abs) * scale / 2``
+ stays inside the s16 range the engine reads positions with (a mesh
+ whose |coord| is small would otherwise saturate).
+ """
     TARGET_MAX = 30000.0
 
     max_abs = 0.0
@@ -280,6 +291,13 @@ def compute_adaptive_scale(positions: List[Tuple[float, float, float]]) -> float
     if scale < 100.0:
         scale = 100.0
 
+    # 2026-10-16: with the static.bms form `raw = (1 + coord) * scale / 2`
+    # the largest raw is `(1 + max_abs) * scale / 2`; cap the scale so it
+    # cannot exceed s16 (else _clamp_s16 would flatten the extreme geometry).
+    max_scale = 65534.0 / (1.0 + max_abs)
+    if scale > max_scale:
+        scale = max_scale
+
     return scale
 
 
@@ -287,63 +305,72 @@ def pack_pos_adaptive(
     pos: Tuple[float, float, float], scale: float
 ) -> Tuple[int, int, int, int]:
     """
-    Pack a BMS vertex position for adaptive scaling.
+ Pack a static-.bms vertex position with an adaptive mainscale.
 
-    Encoding used by original game BMS files::
+ Uses the static form of the mesh-kind rule (
+ "Adaptive Scaling")::
 
-        packed = coord * scale
+ packed = int((1.0 + coord) * scale * 0.5 + 0.5)
 
-    The 4th component stores the truncated integer scale so the reader
-    can retrieve it as a per-vertex scale::
+ 2026-10-16: this used to be ``packed = coord * scale``, which is the
+ SKINNED (.bma) rule -- every static mesh written with it came out
+ half-size and shifted +0.5 in game. Evidence: 85 same-name.bms/.bma
+ twin pairs (36 agree only under the static form, 0/85 under
+ ``coord * scale``) plus whole-corpus ground statistics over models/.
 
-        reader: scale = ps if ps else mainscale
+ The 4th component stores the truncated integer scale so the reader
+ can retrieve it as a per-vertex scale::
 
-    Returns (x, y, z, scale_as_u16) as unsigned 16-bit integers.
-    """
+ reader: scale = ps if ps else mainscale
+
+ Values are clamped to s16 (the engine reads them through ``to_s16``).
+ Returns (x, y, z, scale_as_u16) as unsigned 16-bit integers.
+ """
     x, y, z = pos
-    # packed = coord * scale; the WORD cast wraps negative values via two's
-    # complement (mask to 16 bits below).
-    px = int(x * scale)
-    py = int(y * scale)
-    pz = int(z * scale)
-    # Mask to 16 bits to simulate WORD overflow
-    px &= 0xFFFF
-    py &= 0xFFFF
-    pz &= 0xFFFF
+    px = _clamp_s16(int((1.0 + x) * scale * 0.5 + 0.5))
+    py = _clamp_s16(int((1.0 + y) * scale * 0.5 + 0.5))
+    pz = _clamp_s16(int((1.0 + z) * scale * 0.5 + 0.5))
     ps = int(scale) & 0xFFFF
-    return (px, py, pz, ps)
+    return (px & 0xFFFF, py & 0xFFFF, pz & 0xFFFF, ps)
 
 
 def pack_pos_non_adaptive(
     pos: Tuple[float, float, float]
 ) -> Tuple[int, int, int, int]:
     """
-    Pack a BMS vertex position for non-adaptive encoding.
+ Pack a static-.bms vertex position at the non-adaptive scale (512).
 
-    Encoding used by non-adaptive original game files::
+ Same static form, scale fixed at 512::
 
-        packed = int((1.0 + coord) * 256.0 + 0.5)
+ packed = int((1.0 + coord) * 256.0 + 0.5)
 
-    The 4th component is set to 0; the reader falls back to mainscale=512.0.
+ The 4th component is set to 0; the reader falls back to mainscale=512.0.
 
-    Returns (x, y, z, 0) as unsigned 16-bit integers.
-    """
+ 2026-10-16: the old ``max(0, min(511,...))`` clamp was wrong -- the
+ original corpus stores raw values outside [0, 511] (measured span
+ -0.8*scale.. +1.4*scale over the non-adaptive.bms files in models/),
+ so the clamp silently flattened anything wider than +/-1 game units.
+ Clamped to s16 instead.
+
+ Returns (x, y, z, 0) as unsigned 16-bit integers.
+ """
     x, y, z = pos
-    px = max(0, min(511, int((1.0 + x) * 256.0 + 0.5)))
-    py = max(0, min(511, int((1.0 + y) * 256.0 + 0.5)))
-    pz = max(0, min(511, int((1.0 + z) * 256.0 + 0.5)))
-    return (px, py, pz, 0)
+    px = _clamp_s16(int((1.0 + x) * 256.0 + 0.5))
+    py = _clamp_s16(int((1.0 + y) * 256.0 + 0.5))
+    pz = _clamp_s16(int((1.0 + z) * 256.0 + 0.5))
+    return (px & 0xFFFF, py & 0xFFFF, pz & 0xFFFF, 0)
 
 
 def pack_normal(normal: Tuple[float, float, float]) -> int:
     """
-    Pack a unit normal into a DWORD.
+ Pack a unit normal into a DWORD.
 
-    Encoding formula (game convention, 24-bit RGB in a DWORD):
+ Formula measured over the whole models/ corpus (2684 files, 3,217,751
+ vertices, all four mesh kinds -- / ):
 
-        comp = int((1.0 + value) * 127.5), clamped to [0, 255]
-        result = Z | (Y << 8) | (X << 16) | (0xFF << 24)
-    """
+ comp = int((1.0 + value) * 127.5), clamped to [0, 255]
+ result = Z | (Y << 8) | (X << 16) | (0xFF << 24)
+ """
     nx, ny, nz = normal
     r = int((1.0 + nx) * 127.5)
     g = int((1.0 + ny) * 127.5)
@@ -357,18 +384,18 @@ def pack_normal(normal: Tuple[float, float, float]) -> int:
 
 def pack_uv(uv: Tuple[float, float]) -> Tuple[int, int]:
     """
-    Pack a UV coordinate pair into unsigned 16-bit shorts.
+ Pack a UV coordinate pair into unsigned 16-bit shorts.
 
-    UV is encoded as value * MESH_UV_SCALE (2048.0), the game's fixed UV
-    quantization:
+ Uses MESH_UV_SCALE = 2048.0 (corpus-measured UV divisor):
 
-        packed = value * 2048.0
+ packed = int(value * 2048.0 + 0.5)
 
-    UV coordinates are packed as-is.  They are NOT folded into [0,1) —
-    the format stores UV > 1 for tiling textures, and the engine reads UV
-    as signed 16-bit.  Folding would collapse distinct UVs and break
-    wrap-addressed triangles crossing the 0/1 boundary.
-    """
+ UV coordinates are packed as-is (u * 2048). Do NOT fold into [0,1) —
+ original game BMAs legitimately store UV > 1 (tiling textures), and the
+ engine reads UV as SHORT2 (signed). Folding collapses distinct UVs and
+ breaks wrap-addressed triangles crossing the 0/1 boundary (see spec
+ → UV V 方向约定, 2026-08-03).
+ """
     u, v = uv
     pu = int(u * MESH_UV_SCALE + 0.5)
     pv = int(v * MESH_UV_SCALE + 0.5)
@@ -399,14 +426,14 @@ _DEFAULT_SHADER_PARAMS = bytes.fromhex(
 )
 
 # k_specularenvspecmask shader param value extracted from alchemist.bms
-# (type-0, 57 bytes).
+# (type-0, 57 bytes, block 1 at material_data offset 0, 2026-08-04).
 # Differs from the k_diffuse template: DWORD[0]=0x00008000 (vs 0x00008600),
 # DWORD[3]=0x00000300 (vs 0x00000200); DWORDs [4]-[14] identical.
 # DWORDs:
-#   [ 0]=0x00008000  [ 1]=0x00000000  [ 2]=0x00000000  [ 3]=0x00000300
-#   [ 4]=0x00000000  [ 5]=0x00000000  [ 6]=0x0000ff00  [ 7]=0x00000000
-#   [ 8]=0x80000000  [ 9]=0x4ccccd3f  [10]=0x8000003e  [11]=0x0000003f
-#   [12]=0x00000040  [13]=0xcccccd00  [14]=partial(0x3d)
+# [ 0]=0x00008000 [ 1]=0x00000000 [ 2]=0x00000000 [ 3]=0x00000300
+# [ 4]=0x00000000 [ 5]=0x00000000 [ 6]=0x0000ff00 [ 7]=0x00000000
+# [ 8]=0x80000000 [ 9]=0x4ccccd3f [10]=0x8000003e [11]=0x0000003f
+# [12]=0x00000040 [13]=0xcccccd00 [14]=partial(0x3d)
 _SPEC_SHADER_PARAMS = bytes.fromhex(
     "00800000000000000000000000030000"
     "000000000000000000ff000000000000"
@@ -421,11 +448,12 @@ _DEFAULT_TG_BLOB = bytes.fromhex(
     "0000803f0000803f000000000000000000000000"
 )
 
-# type-5 (tgDiffuse) value size is version-gated:
-#   version <  0x40007 → 80 B (legacy raw blob, _DEFAULT_TG_BLOB above)
-#   version == 0x40007 → 20 B (5 u32)
-#   version >= 0x40008 → 32 B (8 u32)
-# Defaults extracted from original game BMS files.
+# type-5 (tgDiffuse) value size is version-gated (the engine the original binary):
+# version < 0x40007 → 80 B (legacy raw blob, _DEFAULT_TG_BLOB above)
+# version == 0x40007 → 20 B (5 u32, the engine)
+# version >= 0x40008 → 32 B (8 u32, the engine)
+# Defaults extracted from original game BMS files (models/cube.bms for v8,
+# common v7 pattern with texture id = 0).
 _TG_BLOB_V7 = bytes.fromhex(
     "0100000005000000000000000000000000000000"
 )
@@ -469,17 +497,17 @@ def _write_mat_tg_blob(buf: bytearray, key: bytes, version: int) -> None:
 def _build_material_block(tex_name: str, version: int) -> bytes:
     """Build one BMS material block using k_diffuse (simple static mesh).
 
-    Mirrors the common original game BMS pattern (abbey.bms, anchor.bms,
-    absorbent_magic.bms, etc.): only the six entries that simple static
-    meshes need.  No specular/env entries — those are only present in
-    ``k_specularenvspecmask`` BMS files (e.g. alchemist.bms), which
-    this default template does NOT target.
+ Mirrors the common original game BMS pattern (abbey.bms, anchor.bms,
+ absorbent_magic.bms, etc.): only the six entries that simple static
+ meshes need. No specular/env entries — those are only present in
+ ``k_specularenvspecmask`` BMS files (e.g. alchemist.bms), which
+ this default template does NOT target.
 
-    For version >= 0x00040007 the format carries an extra ``v21`` field
-    (= key-value param count) right after the shader block, before the
-    params. Omitting it desyncs the param loop in-game (freeze, 2026-08-03,
-    Milestone-2 root cause, v8 confirmed).
-    """
+ For version >= 0x00040007 the engine reads an extra ``v21`` field
+ (= param count) after the fixed 28-byte header block, before the
+ key-value params (the engine the original binary). Omitting it desyncs the
+ param loop → freeze (2026-08-03, Milestone-2 root cause, v8 confirmed).
+ """
     buf = bytearray()
     _write_mat_shader_params(buf)
     if version >= 0x00040007:
@@ -497,10 +525,10 @@ def _build_material_block(tex_name: str, version: int) -> bytes:
 def make_material_section(mat_count: int, tex_name: str, version: int) -> bytes:
     """Build material section using BMS k_diffuse (simple static mesh) format.
 
-    Each material block follows the common original game BMS pattern
-    (abbey.bms, anchor.bms): k_diffuse → texDiffuse → cLuminosity →
-    cDiffuse → fShadowTransp → tgDiffuse.
-    """
+ Each material block follows the common original game BMS pattern
+ (abbey.bms, anchor.bms): k_diffuse → texDiffuse → cLuminosity →
+ cDiffuse → fShadowTransp → tgDiffuse.
+ """
     data = bytearray()
     block = _build_material_block(tex_name, version)
     data.extend(block * mat_count)
@@ -515,13 +543,17 @@ def _build_spec_material_block(
 ) -> bytes:
     """Build one BMS material block using k_specularenvspecmask (11 entries).
 
-    Entry order is FIXED; do not omit entries (the engine parses the
-    stream by fixed order).  Version gating is the same rule as the
-    k_diffuse template:
-      v6  → no v21 field, tg blobs 80 B
-      v7  → v21 = 10 (param count), tg blobs 20 B
-      v8+ → v21 = 10, tg blobs 32 B
-    """
+ Byte-verified against models/alchemist.bms (v6, block 1 at material_data
+ offset 0..568, 2026-08-04 — see → "v6+
+ k_specularenvspecmask Material Template"). Entry order is FIXED; do not
+ omit entries (engine parses the stream by fixed order).
+
+ Version gating is the same engine rule as the k_diffuse template
+ (the engine, the original binary):
+ v6 → no v21 field, tg blobs 80 B
+ v7 → v21 = 10 (param count), tg blobs 20 B
+ v8+ → v21 = 10, tg blobs 32 B
+ """
     buf = bytearray()
     _write_mat_key(buf, b"k_specularenvspecmask", 0, _SPEC_SHADER_PARAMS)
     if version >= 0x00040007:
@@ -532,10 +564,11 @@ def _build_spec_material_block(
     _write_mat_str(buf, b"texDiffuse", tex_name or "")
     _write_mat_str(buf, b"texSpecular", tex_specular or "")
     _write_mat_str(buf, b"texEnv", tex_env or "cubenv_glass.dds")
+    # cLuminosity [0.078] and cEnv [1,1,0.6,1] = alchemist.bms values.
     _write_mat_floats4(buf, b"cLuminosity", 0.078, 0.078, 0.078, 1.0)
     _write_mat_floats4(buf, b"cDiffuse", 1.0, 1.0, 1.0, 1.0)
-    # Neutral gray specular (matches the original box-style BMS value;
-    # the old archdemon red tinted non-red models).
+    # Neutral gray specular (alchemist.bms block 1 value, also the 2026-07-31
+    # BMA neutral-gray decision — archdemon red tinted non-red models).
     _write_mat_floats4(buf, b"cSpecular", 0.6, 0.6, 0.6, 0.6)
     _write_mat_floats4(buf, b"cEnv", 1.0, 1.0, 0.6, 1.0)
     _write_mat_half(buf, b"fShadowTransp", 1.0)
@@ -549,10 +582,11 @@ def make_material_section_spec(
 ) -> bytes:
     """Build material section using BMS k_specularenvspecmask format.
 
-    Each material block follows the k_specularenvspecmask pattern:
-    texSpecular → texEnv → cSpecular → cEnv → tgSpecular (11 entries,
-    version-gated v21/tg size).
-    """
+ Each material block follows the original game BMS pattern
+ (alchemist.bms): k_specularenvspecmask → texDiffuse → texSpecular →
+ texEnv → cLuminosity → cDiffuse → cSpecular → cEnv → fShadowTransp →
+ tgDiffuse → tgSpecular (11 entries, version-gated v21/tg size).
+ """
     data = bytearray()
     block = _build_spec_material_block(
         tex_name, tex_specular, "cubenv_glass.dds", version
@@ -565,14 +599,15 @@ def make_material_section_spec(
 
 
 # ──────────────────────────────────────────────────────────────────────
-# v5 Fixed-Structure Material — 2026-08-03 freeze fix
+# v5 Fixed-Structure Material (the engine) — 2026-08-03 freeze fix
 # ──────────────────────────────────────────────────────────────────────
 #
-# For v5 files (version <= 0x00040005), material entries use a FIXED
-# structure — NOT the v6+ string-key (k_diffuse/texDiffuse/...) format.
-# Writing the v6+ key-value format into a v5 file makes the fixed-structure
-# parser read garbage lengths (S4=1024, S5/S6≈4GB), and the string reader
-# copies length+1 bytes into a fixed stack buffer without clamping →
+# For v5 files (version <= 0x00040005), the engine parses material entries
+# with the engine (the original binary) which uses a FIXED structure —
+# NOT the v6+ string-key (k_diffuse/texDiffuse/...) format. Writing the
+# v6+ key-value format into a v5 file makes the engine read garbage
+# lengths (S4=1024, S5/S6≈4GB), and the engine copies length+1 bytes into
+# a 256-byte stack buffer without clamping (the original binary) →
 # stack overflow → game freeze.
 #
 # This template reproduces the archer_arrow.bms (v5) material bytes exactly.
@@ -586,52 +621,52 @@ def _write_v5_str(buf: bytearray, s: str) -> None:
 
 
 def _build_v5_material_block(tex_name: str) -> bytes:
-    """Build one v5 fixed-structure material block.
+    """Build one v5 fixed-structure material block (the engine layout).
 
-    Field order matches the v5 read sequence; template values decoded from
-    models/archer_arrow.bms (181 bytes).
-    """
+ Field order matches the engine read sequence (the original binary).
+ Template values decoded from models/archer_arrow.bms (181 bytes).
+ """
     buf = bytearray()
-    _write_v5_str(buf, "")               # S1
-    _write_v5_str(buf, tex_name or "")   # S2
-    _write_v5_str(buf, "none")           # S3
-    _write_v5_str(buf, "none")           # S4
-    _write_v5_str(buf, "none")           # S5
-    _write_v5_str(buf, "none")           # S6
-    buf.extend(struct.pack("<I", 2))           # v25
-    buf.extend(struct.pack("<I", 0))           # v7a
-    buf.extend(struct.pack("<I", 0))           # v7b
-    buf.extend(struct.pack("<I", 0))           # v7c
-    buf.extend(struct.pack("<f", 1.0))         # v8
-    buf.extend(struct.pack("<f", 1.0))         # v9
-    buf.extend(struct.pack("<f", 1.0))         # v10
+    _write_v5_str(buf, "")               # S1 (the original binary)
+    _write_v5_str(buf, tex_name or "")   # S2 (the original binary)
+    _write_v5_str(buf, "none")           # S3 (the original binary)
+    _write_v5_str(buf, "none")           # S4 (the original binary)
+    _write_v5_str(buf, "none")           # S5 (the original binary)
+    _write_v5_str(buf, "none")           # S6 (the original binary)
+    buf.extend(struct.pack("<I", 2))           # v25 (the original binary)
+    buf.extend(struct.pack("<I", 0))           # v7a (the original binary)
+    buf.extend(struct.pack("<I", 0))           # v7b (the original binary)
+    buf.extend(struct.pack("<I", 0))           # v7c (the original binary)
+    buf.extend(struct.pack("<f", 1.0))         # v8 (the original binary)
+    buf.extend(struct.pack("<f", 1.0))         # v9 (the original binary)
+    buf.extend(struct.pack("<f", 1.0))         # v10 (the original binary)
     # v11-13 = 0.2117647 (float bits 0x3E58D8DA). Use the exact original
     # DWORD from archer_arrow.bms — struct.pack('<f', 0.2117647) yields
     # 0x3E58D8D8 (2 ULP off), which would break byte-exact template roundtrip.
-    buf.extend(struct.pack("<I", 0x3E58D8DA))  # v11
-    buf.extend(struct.pack("<I", 0x3E58D8DA))  # v12
-    buf.extend(struct.pack("<I", 0x3E58D8DA))  # v13
-    buf.extend(struct.pack("<I", 0))           # v14a
-    buf.extend(struct.pack("<I", 0))           # v14b
-    buf.extend(struct.pack("<I", 0))           # v15
-    buf.extend(struct.pack("<f", 1.0))         # v24
-    buf.extend(struct.pack("<I", 128))         # v26
-    buf.extend(struct.pack("<I", 0))           # v27
-    buf.extend(struct.pack("<I", 0))           # v28
-    buf.extend(struct.pack("<I", 0))           # v29
-    buf.extend(struct.pack("<I", 0))           # v30
-    buf.extend(struct.pack("<I", 0))           # v31
-    buf.extend(b"\x00" * 20)                   # v16 (5×u32, ver<0x40008)
-    buf.extend(b"\x00" * 20)                   # v17 (5×u32, ver<0x40008)
+    buf.extend(struct.pack("<I", 0x3E58D8DA))  # v11 (the original binary)
+    buf.extend(struct.pack("<I", 0x3E58D8DA))  # v12 (the original binary)
+    buf.extend(struct.pack("<I", 0x3E58D8DA))  # v13 (the original binary)
+    buf.extend(struct.pack("<I", 0))           # v14a (ASM 1552258)
+    buf.extend(struct.pack("<I", 0))           # v14b (ASM 1552265)
+    buf.extend(struct.pack("<I", 0))           # v15 (ASM 1552272)
+    buf.extend(struct.pack("<f", 1.0))         # v24 (the original binary)
+    buf.extend(struct.pack("<I", 128))         # v26 (the original binary)
+    buf.extend(struct.pack("<I", 0))           # v27 (the original binary)
+    buf.extend(struct.pack("<I", 0))           # v28 (the original binary)
+    buf.extend(struct.pack("<I", 0))           # v29 (the original binary)
+    buf.extend(struct.pack("<I", 0))           # v30 (the original binary)
+    buf.extend(struct.pack("<I", 0))           # v31 (the original binary)
+    buf.extend(b"\x00" * 20)                   # v16 (the engine, 5×u32, ver<0x40008)
+    buf.extend(b"\x00" * 20)                   # v17 (the engine, 5×u32, ver<0x40008)
     return bytes(buf)
 
 
 def make_material_section_v5(mat_count: int, tex_name: str) -> bytes:
     """Build material section for v5 files (version <= 0x00040005).
 
-    Uses the fixed structure required by v5 — v5 files MUST NOT contain
-    v6+ key-value material (freeze cause, 2026-08-03).
-    """
+ Uses the fixed structure parsed by the engine — required because v5
+ files MUST NOT contain v6+ key-value material (freeze cause, 2026-08-03).
+ """
     data = bytearray()
     block = _build_v5_material_block(tex_name)
     data.extend(block * mat_count)
@@ -656,20 +691,20 @@ def write_bms(
     flags: int | None = None,
 ) -> None:
     """
-    Write a complete BMS file from parsed OBJ data.
+ Write a complete BMS file from parsed OBJ data.
 
-    Args:
-        obj: Parsed OBJ data (V-flip should be applied during parse).
-        dst: Output path for .bms file.
-        tex_name: Diffuse texture filename stored in material section.
-        tex_specular: Specular texture filename.
-            Non-empty → k_specularenvspecmask 11-entry material block;
-            empty → k_diffuse 6-entry block (default, unchanged).
-        version: BMS file version (default 0x00040008).
-        vfmt: Vertex format – 1 (16 B) or 5 (24 B).
-        flags: Bitfield (0x20000000 = adaptive, 0x00000000 = non-adaptive).
-            If None, derived from alpha_data or defaults to FLAG_ADAPTIVE.
-    """
+ Args:
+ obj: Parsed OBJ data (V-flip should be applied during parse).
+ dst: Output path for.bms file.
+ tex_name: Diffuse texture filename stored in material section.
+ tex_specular: Specular texture filename (since 2026-08-04).
+ Non-empty → k_specularenvspecmask 11-entry material block;
+ empty → k_diffuse 6-entry block (default, unchanged).
+ version: BMS file version (default 0x00040008).
+ vfmt: Vertex format – 1 (16 B) or 5 (24 B).
+ flags: Bitfield (0x20000000 = adaptive, 0x00000000 = non-adaptive).
+ If None, derived from alpha_data or defaults to FLAG_ADAPTIVE.
+ """
     # ── Prepare data ──────────────────────────────────────────────
 
     # Since the OBJ uses per-face vertex references (faces list contains
@@ -729,6 +764,20 @@ def write_bms(
     else:
         flags = FLAG_ADAPTIVE  # default: adaptive
 
+    # ── Layered flag (bit3, 0x08) must NEVER be written ─────────────
+    # The writer always emits exactly ONE vertex array and ONE index array, but
+    # `flags & 0x08` tells the engine the file holds 12 layers
+    # (layers = ((flags & 8) ? 0xB : 0) + 1, the original binary) -> the engine
+    # would over-read the vertex/index sections by 12x. The corpus has 242 bit3
+    # files (all.bms); layers 1..11 cannot be round-tripped (
+    # "Layered Vertex/Index Arrays"), so the bit is cleared and the loss is warned
+    # about instead of being emitted (2026-10-16 round 4).
+    if flags & 0x08:
+        print(f"WARNING: input flags 0x{flags:08X} has bit3 (layered mesh, 12 layers); "
+              f"writing a single-layer file (layers 1..11 are NOT preserved) and "
+              f"clearing the bit.", file=sys.stderr)
+        flags &= ~0x08
+
     adaptive = bool(flags & FLAG_ADAPTIVE)
     if not adaptive:
         # Non-adaptive mode: engine ignores header mainscale, uses 512.0 default
@@ -745,10 +794,10 @@ def write_bms(
         mat_data = raw + struct.pack("<I", LABEL_MESH_FRAGMENTS)
         mat_count = len(alpha_data.get("groups", [1]))
     elif version <= 0x00040005:
-        # v5 (<= 0x00040005): material entries use a FIXED structure. The
-        # v6+ key-value format would be misread as garbage lengths (freeze).
-        # Use the v5 fixed-structure template
-        # (archer_arrow values, S2 = tex_name).
+        # v5 (<= 0x00040005): engine parses materials with the engine's FIXED
+        # structure (the original binary). The v6+ key-value format would be
+        # misread as garbage lengths. Use the
+        # v5 fixed-structure template (archer_arrow values, S2 = tex_name).
         if tex_specular:
             print(
                 "[warning] --tex-specular ignored: v5 fixed-structure material "
@@ -756,7 +805,8 @@ def write_bms(
             )
         mat_data = make_material_section_v5(mat_count, tex_name)
     elif tex_specular:
-        # k_specularenvspecmask 11-entry block. texEnv defaults to
+        # k_specularenvspecmask 11-entry block (2026-08-04; alchemist.bms
+        # template, 268 original BMS use this shader). texEnv defaults to
         # cubenv_glass.dds inside _build_spec_material_block.
         mat_data = make_material_section_spec(mat_count, tex_name, tex_specular, version)
     else:
@@ -770,7 +820,7 @@ def write_bms(
     #
     # As long as the marker is within the first 1024 bytes from the
     # start of material data (offset 24 in the file), the reader will
-    # find it.  Our material data is ~200 bytes — well within 1024.
+    # find it. Our material data is ~200 bytes — well within 1024.
 
     # ── Build group / fragment entries ────────────────────────────
 
@@ -947,10 +997,10 @@ def main() -> None:
     parser.add_argument(
         "--tex-specular",
         default="",
-        help="Specular texture name; non-empty → k_specularenvspecmask "
-             "11-entry material block (texEnv defaults to cubenv_glass.dds, "
-             "cSpecular neutral gray). Ignored for version <= 0x00040005 "
-             "(v5 fixed-structure material).",
+        help="Specular texture name (since 2026-08-04); non-empty → "
+             "k_specularenvspecmask 11-entry material block "
+             "(texEnv defaults to cubenv_glass.dds, cSpecular neutral gray). "
+             "Ignored for version <= 0x00040005 (v5 fixed-structure material).",
     )
     parser.add_argument(
         "--version",

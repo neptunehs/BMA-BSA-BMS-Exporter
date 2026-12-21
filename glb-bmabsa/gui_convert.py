@@ -21,8 +21,12 @@ Blender 往返后 GLB extras 会丢失，sidecar 文件不会）。
 不勾时可手输 tex-env（传给 glb_to_bma --tex-env）；留空时自动用 make_cubemap
 生成中性 cubemap <out_name>_env.dds 并引用之（不再默认 cubenv_glass.dds）。
 
+高级选项：自动缩放（参考 BMA 的头高代替手填 game-scale）、无高光贴图时的
+简化材质、关闭身体分区、贴图名前缀、保留 GLB 内贴图名，以及自动生成
+cubemap 的上下亮度（默认 166 / 89）。
+
 链式 subprocess：先 glb_to_bma.py，再（若勾选且有动画）glb_to_bsa.py
-（skeleton 参数用刚写出的 .bma），再（若勾选）glb_to_cms.py。捕获
+（skeleton 参数用刚写出的.bma），再（若勾选）glb_to_cms.py。捕获
 stdout/stderr；转换在后台线程执行，完成后回主线程更新状态。输出重名直接
 覆盖不提示。
 
@@ -38,19 +42,29 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-# 允许从 gui/ 目录直接运行
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# ---- lib/ bootstrap (gui toolset layout convention) ------------------
+# Self-contained by construction: every support module ships inside lib/
+# next to this file. A missing lib/ is a broken release, so it fails loudly
+# instead of silently importing a same-named module from somewhere else.
+TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+LIB_DIR = os.path.join(TOOL_DIR, "lib")
+if os.path.isdir(LIB_DIR):
+    sys.path.insert(0, LIB_DIR)
+else:
+    raise SystemExit(
+        "lib/ must sit next to %s (self-contained release layout)"
+        % os.path.basename(os.path.abspath(__file__)))
 
 from glb_reader import GlbError, read_glb
 from i18n import L, LANGUAGE_NAMES, LANGUAGES, apply_font, lang
 
-GUI_DIR = os.path.dirname(os.path.abspath(__file__))
+GUI_DIR = LIB_DIR
 
 
 class ConvertApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        root.geometry("760x640")
+        root.geometry("820x940")
         apply_font(root)
 
         self.glb_path = tk.StringVar()
@@ -66,6 +80,15 @@ class ConvertApp:
         self.tex_env = tk.StringVar(value="")
         self.reorder_bones = tk.BooleanVar(value=False)
         self.reorder_bma_path = tk.StringVar(value="")
+        self.auto_scale = tk.StringVar(value="")
+        self.auto_scale_factor = tk.StringVar(value="1.0")
+        self.no_partition = tk.BooleanVar(value=False)
+        self.pbr_policy = tk.StringVar(value="auto")
+        self.two_sided = tk.StringVar(value="auto")
+        self.tex_stem = tk.StringVar(value="")
+        self.preserve_tex = tk.BooleanVar(value=False)
+        self.env_top = tk.StringVar(value="166")
+        self.env_bottom = tk.StringVar(value="89")
         self._busy = False
 
         self._status_key = "status_ready"
@@ -243,6 +266,107 @@ class ConvertApp:
                                       foreground="gray")
         self.hint_tex_env.grid(row=row, column=2, sticky="w", padx=2)
 
+        # ── 高级选项 ───────────────────────────────────────────────
+        row += 1
+        self.adv_frame = ttk.LabelFrame(main, text=L("frame_advanced"), padding=4)
+        self.adv_frame.grid(row=row, column=0, columnspan=3, sticky="we",
+                            padx=4, pady=4)
+        self.adv_frame.columnconfigure(1, weight=1)
+
+        r = 0
+        self.lbl_auto_scale = ttk.Label(self.adv_frame, text=L("lbl_auto_scale"))
+        self.lbl_auto_scale.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(self.adv_frame, textvariable=self.auto_scale).grid(
+            row=r, column=1, sticky="we", padx=2)
+        self.btn_auto_scale = ttk.Button(
+            self.adv_frame, text=L("btn_browse"), width=8,
+            command=self._pick_auto_scale)
+        self.btn_auto_scale.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_auto_scale_factor = ttk.Label(
+            self.adv_frame, text=L("lbl_auto_scale_factor"))
+        self.lbl_auto_scale_factor.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(self.adv_frame, textvariable=self.auto_scale_factor,
+                  width=10).grid(row=r, column=1, sticky="w", padx=2)
+        self.hint_auto_scale = ttk.Label(self.adv_frame,
+                                         text=L("hint_auto_scale"),
+                                         foreground="gray")
+        self.hint_auto_scale.grid(row=r, column=2, sticky="w", padx=2)
+
+
+        r += 1
+        self.chk_no_partition = ttk.Checkbutton(
+            self.adv_frame, text=L("chk_no_partition"),
+            variable=self.no_partition)
+        self.chk_no_partition.grid(row=r, column=1, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_pbr_policy = ttk.Label(self.adv_frame, text=L("lbl_pbr_policy"))
+        self.lbl_pbr_policy.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        self.pbr_policy_combo = ttk.Combobox(
+            self.adv_frame, state="readonly", width=10,
+            values=["auto", "normal", "spec", "diffuse"])
+        self.pbr_policy_combo.current(0)
+        self.pbr_policy_combo.grid(row=r, column=1, sticky="w", padx=2)
+        self.pbr_policy_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self.pbr_policy.set(self.pbr_policy_combo.get()))
+        self.hint_pbr_policy = ttk.Label(self.adv_frame,
+                                         text=L("hint_pbr_policy"),
+                                         foreground="gray")
+        self.hint_pbr_policy.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_two_sided = ttk.Label(self.adv_frame, text=L("lbl_two_sided"))
+        self.lbl_two_sided.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        self.two_sided_combo = ttk.Combobox(
+            self.adv_frame, state="readonly", width=10,
+            values=["auto", "on", "off"])
+        self.two_sided_combo.current(0)
+        self.two_sided_combo.grid(row=r, column=1, sticky="w", padx=2)
+        self.two_sided_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self.two_sided.set(self.two_sided_combo.get()))
+        self.hint_two_sided = ttk.Label(self.adv_frame,
+                                        text=L("hint_two_sided"),
+                                        foreground="gray")
+        self.hint_two_sided.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_tex_stem = ttk.Label(self.adv_frame, text=L("lbl_tex_stem"))
+        self.lbl_tex_stem.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        ttk.Entry(self.adv_frame, textvariable=self.tex_stem, width=24).grid(
+            row=r, column=1, sticky="w", padx=2)
+        self.hint_tex_stem = ttk.Label(self.adv_frame,
+                                       text=L("hint_tex_stem"),
+                                       foreground="gray")
+        self.hint_tex_stem.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.chk_preserve_tex = ttk.Checkbutton(
+            self.adv_frame, text=L("chk_preserve_tex"),
+            variable=self.preserve_tex)
+        self.chk_preserve_tex.grid(row=r, column=1, sticky="w", padx=2)
+        self.hint_preserve_tex = ttk.Label(self.adv_frame,
+                                           text=L("hint_preserve_tex"),
+                                           foreground="gray")
+        self.hint_preserve_tex.grid(row=r, column=2, sticky="w", padx=2)
+
+        r += 1
+        self.lbl_env_brightness = ttk.Label(
+            self.adv_frame, text=L("lbl_env_brightness"))
+        self.lbl_env_brightness.grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        env_row = ttk.Frame(self.adv_frame)
+        env_row.grid(row=r, column=1, sticky="w", padx=2)
+        ttk.Entry(env_row, textvariable=self.env_top, width=6).pack(
+            side="left", padx=2)
+        ttk.Entry(env_row, textvariable=self.env_bottom, width=6).pack(
+            side="left", padx=2)
+        self.hint_env_brightness = ttk.Label(
+            self.adv_frame, text=L("hint_env_brightness"), foreground="gray")
+        self.hint_env_brightness.grid(row=r, column=2, sticky="w", padx=2)
+
         # 转换按钮 + 状态
         row += 1
         btn_row = ttk.Frame(main)
@@ -280,14 +404,32 @@ class ConvertApp:
         self.chk_reorder.configure(text=L("chk_reorder"))
         self.hint_reorder.configure(text=L("hint_reorder"))
         self.lbl_reorder_bma.configure(text=L("lbl_reorder_bma"))
+        self.btn_reorder_bma.configure(text=L("btn_browse"))
         self.chk_imp_params.configure(text=L("chk_imp_params"))
         self.hint_imp_params.configure(text=L("hint_imp_params"))
         self.hint_params_edit.configure(text=L("hint_params_edit"))
         self.opt_imp_extras.configure(text=L("opt_imp_extras"))
         self.opt_imp_json.configure(text=L("opt_imp_json"))
         self.lbl_imp_json.configure(text=L("lbl_imp_json"))
+        self.btn_imp_json.configure(text=L("btn_browse"))
         self.lbl_tex_env.configure(text=L("lbl_tex_env"))
         self.hint_tex_env.configure(text=L("hint_tex_env"))
+        self.adv_frame.configure(text=L("frame_advanced"))
+        self.lbl_auto_scale.configure(text=L("lbl_auto_scale"))
+        self.btn_auto_scale.configure(text=L("btn_browse"))
+        self.lbl_auto_scale_factor.configure(text=L("lbl_auto_scale_factor"))
+        self.hint_auto_scale.configure(text=L("hint_auto_scale"))
+        self.chk_no_partition.configure(text=L("chk_no_partition"))
+        self.lbl_pbr_policy.configure(text=L("lbl_pbr_policy"))
+        self.hint_pbr_policy.configure(text=L("hint_pbr_policy"))
+        self.lbl_two_sided.configure(text=L("lbl_two_sided"))
+        self.hint_two_sided.configure(text=L("hint_two_sided"))
+        self.lbl_tex_stem.configure(text=L("lbl_tex_stem"))
+        self.hint_tex_stem.configure(text=L("hint_tex_stem"))
+        self.chk_preserve_tex.configure(text=L("chk_preserve_tex"))
+        self.hint_preserve_tex.configure(text=L("hint_preserve_tex"))
+        self.lbl_env_brightness.configure(text=L("lbl_env_brightness"))
+        self.hint_env_brightness.configure(text=L("hint_env_brightness"))
         self.convert_btn.configure(text=L("btn_convert"))
         self.lbl_log.configure(text=L("lbl_log"))
         # 状态文本按当前语言重渲染（仅当前状态，历史日志不重译）
@@ -300,8 +442,8 @@ class ConvertApp:
 
     def _on_imp_params_change(self):
         """勾选"导入材质参数"→ tex-env 手输字段置灰（env 用 GLB extras/JSON，脚本自动）；
-        不勾 → 恢复可编辑（手输 tex-env 生效，留空则自动生成中性 cubemap）。
-        参数来源单选仅在勾选时启用；JSON 文件行仅勾选 + 选"JSON 文件"时显示。"""
+ 不勾 → 恢复可编辑（手输 tex-env 生效，留空则自动生成中性 cubemap）。
+ 参数来源单选仅在勾选时启用；JSON 文件行仅勾选 + 选"JSON 文件"时显示。"""
         checked = self.imp_params.get()
         state = "disabled" if checked else "normal"
         self.tex_env_entry.configure(state=state)
@@ -338,6 +480,13 @@ class ConvertApp:
         if path:
             self.reorder_bma_path.set(path)
 
+    def _pick_auto_scale(self):
+        path = filedialog.askopenfilename(
+            title=L("dlg_auto_ref_title"),
+            filetypes=[(L("ft_bma"), "*.bma"), (L("all_files"), "*.*")])
+        if path:
+            self.auto_scale.set(path)
+
     # ── 文件选择 ────────────────────────────────────────────────────
 
     def _pick_glb(self):
@@ -373,12 +522,15 @@ class ConvertApp:
             return
         glb = self.glb_path.get().strip()
         out_dir = self.out_dir.get().strip()
-        try:
-            gs_mesh = float(self.gs_mesh.get().strip())
-            gs_anim = float(self.gs_anim.get().strip())
-        except ValueError:
-            messagebox.showerror(L("input_error"), L("err_gs_nan"))
-            return
+        auto_scale = self.auto_scale.get().strip()
+        gs_mesh, gs_anim = 0.75, 75.0
+        if not auto_scale:
+            try:
+                gs_mesh = float(self.gs_mesh.get().strip())
+                gs_anim = float(self.gs_anim.get().strip())
+            except ValueError:
+                messagebox.showerror(L("input_error"), L("err_gs_nan"))
+                return
 
         if not glb:
             messagebox.showwarning(L("notice"), L("warn_no_glb"))
@@ -409,8 +561,37 @@ class ConvertApp:
             self._busy = False
             self.convert_btn.configure(state="normal")
             messagebox.showwarning(L("notice"), L("warn_reorder_not_found",
-                                                   path=reorder_bma))
+                                                 path=reorder_bma))
             return
+
+        if auto_scale and not os.path.isfile(auto_scale):
+            self._busy = False
+            self.convert_btn.configure(state="normal")
+            messagebox.showwarning(L("notice"),
+                                   L("warn_auto_ref_not_found", path=auto_scale))
+            return
+        try:
+            auto_factor = float(self.auto_scale_factor.get().strip() or "1.0")
+            if auto_factor <= 0:
+                raise ValueError
+            env_top = int(self.env_top.get().strip() or "166")
+            env_bottom = int(self.env_bottom.get().strip() or "89")
+        except ValueError:
+            self._busy = False
+            self.convert_btn.configure(state="normal")
+            messagebox.showerror(L("input_error"), L("err_invalid_float"))
+            return
+        opts = {
+            "auto_scale": auto_scale,
+            "auto_factor": auto_factor,
+            "no_partition": bool(self.no_partition.get()),
+            "pbr_policy": self.pbr_policy.get() or "normal",
+            "two_sided": self.two_sided.get() or "auto",
+            "tex_stem": self.tex_stem.get().strip(),
+            "preserve_tex": bool(self.preserve_tex.get()),
+            "env_top": env_top,
+            "env_bottom": env_bottom,
+        }
 
         threading.Thread(target=self._worker,
                          args=(glb, out_name, out_dir, gs_mesh, gs_anim,
@@ -421,28 +602,15 @@ class ConvertApp:
                                bool(self.imp_params.get()),
                                self.imp_mode.get(),
                                self.imp_json_path.get().strip(),
-                               reorder_bones, reorder_bma),
+                               reorder_bones, reorder_bma, opts),
                          daemon=True).start()
 
     def _worker(self, glb, out_name, out_dir, gs_mesh, gs_anim, gen_bsa,
                 gen_cms, tex_env, imp_params, imp_mode="extras",
-                imp_json="", reorder_bones=False, reorder_bma=""):
-        """后台线程：探测动画 → 转换 BMA → 可选 BSA → 可选 CMS，回主线程更新状态。
+                imp_json="", reorder_bones=False, reorder_bma="", opts=None):
+        """后台线程：探测动画 → 转换 BMA → 可选 BSA → 可选 CMS，回主线程更新状态。"""
+        opts = opts or {}
 
-        tex-env 三分支（R8.2）：
-          - tex_env 非空（用户手输）→ 直接传 --tex-env
-          - tex_env 空且勾选"导入材质参数" → 不传 --tex-env（用 GLB extras env）
-          - tex_env 空且未勾选 → 用 make_cubemap 生成 <out_name>_env.dds 并传 --tex-env
-
-        材质参数来源（R8.6）：勾选"导入材质参数"时，来源可二选一：
-          - extras（默认）→ 从 GLB material extras 读（glb_to_bma 默认）
-          - json → 传 --game-material-json <imp_json>（bma_to_glb 导出的 sidecar，
-            Blender 往返不丢参数；env 仍从 GLB images 识别，gameMaterial 不含贴图名）
-
-        骨序恢复（R8.8）：勾选"恢复原版骨序"且已选基准 → glb_to_bma 追加
-          --reorder-to <reorder_bma>（写 BMA 后按原版骨序重排，可配原版 BSA）；
-          BSA 步用重排后 BMA 作 skeleton，自动一致。
-        """
         try:
             # 1. 探测 GLB 是否含动画（glb_to_bsa 对无动画 GLB 硬报 duration=0）
             self._ui(lambda: self._set_status("status_probe"))
@@ -460,8 +628,26 @@ class ConvertApp:
             # 2. BMA
             bma_out = os.path.join(out_dir, _ensure_ext(out_name, ".bma"))
             self._ui(lambda: self._set_status("status_convert_bma"))
-            bma_cmd = [os.path.join(GUI_DIR, "glb_to_bma.py"),
-                       glb, bma_out, "--game-scale", str(gs_mesh)]
+            if opts.get("auto_scale"):
+                scale_args = ["--auto-scale", opts["auto_scale"]]
+            else:
+                scale_args = ["--game-scale", str(gs_mesh)]
+            bma_cmd = ([os.path.join(GUI_DIR, "glb_to_bma.py"),
+                        glb, bma_out] + scale_args)
+            if opts.get("no_partition"):
+                bma_cmd.append("--no-partition")
+            if opts.get("pbr_policy"):
+                bma_cmd += ["--pbr-policy", opts["pbr_policy"]]
+            if opts.get("two_sided"):
+                bma_cmd += ["--two-sided", opts["two_sided"]]
+            if opts.get("tex_stem"):
+                bma_cmd += ["--tex-stem", opts["tex_stem"]]
+            if opts.get("preserve_tex"):
+                bma_cmd.append("--preserve-tex-names")
+            if opts.get("env_top") is not None:
+                bma_cmd += ["--env-top", str(opts["env_top"])]
+            if opts.get("env_bottom") is not None:
+                bma_cmd += ["--env-bottom", str(opts["env_bottom"])]
             if reorder_bones and reorder_bma:
                 bma_cmd += ["--reorder-to", reorder_bma]
             if imp_params and imp_mode == "json" and imp_json:
@@ -475,7 +661,9 @@ class ConvertApp:
                 self._ui(lambda env_dds=env_dds: self._log(
                     L("log_tex_env_gen", env=os.path.basename(env_dds))))
                 code, log = self._run_pipeline(
-                    [os.path.join(GUI_DIR, "make_cubemap.py"), env_dds])
+                    [os.path.join(GUI_DIR, "make_cubemap.py"), env_dds,
+                     "--top", str(opts.get("env_top", 166)),
+                     "--bottom", str(opts.get("env_bottom", 89))])
                 self._ui(lambda log=log: self._log(log))
                 if code != 0:
                     self._ui(lambda log=log, code=code: self._fail(
@@ -494,9 +682,16 @@ class ConvertApp:
             if gen_bsa and has_anim:
                 self._ui(lambda: self._set_status("status_convert_bsa"))
                 bsa_out = os.path.join(out_dir, _ensure_ext(out_name, ".bsa"))
+                if opts.get("auto_scale"):
+                    bsa_args = ["--auto-scale", opts["auto_scale"]]
+                    if opts.get("auto_factor") not in (None, 1.0):
+                        bsa_args += ["--auto-scale-factor",
+                                     str(opts["auto_factor"])]
+                else:
+                    bsa_args = ["--game-scale", str(gs_anim)]
                 code, log = self._run_pipeline(
                     [os.path.join(GUI_DIR, "glb_to_bsa.py"),
-                     glb, bma_out, bsa_out, "--game-scale", str(gs_anim)])
+                     glb, bma_out, bsa_out] + bsa_args)
                 self._ui(lambda log=log: self._log(log))
                 if code != 0:
                     self._ui(lambda log=log, code=code: self._fail(
@@ -507,12 +702,26 @@ class ConvertApp:
             # 4. CMS 碰撞网格（可选，默认不生成；源 = 生成的 BMA 同名 GLB）
             cms_ok = False
             if gen_cms:
+                # Keep the collision scale identical to the BMA's scale.
+                cms_gs = gs_mesh
+                if opts.get("auto_scale"):
+                    try:
+                        from auto_game_scale import (
+                            compute_game_scale, source_head_y_from_bma)
+                        cms_gs = compute_game_scale(
+                            glb,
+                            source_head_y_from_bma(opts["auto_scale"]))
+                        self._ui(lambda cms_gs=cms_gs: self._log(
+                            L("log_cms_scale", gs=cms_gs)))
+                    except Exception as e:
+                        self._ui(lambda e=e: self._log(
+                            L("warn_cms_scale", err=e)))
                 bma_base = os.path.splitext(os.path.basename(bma_out))[0]
                 cms_out = os.path.join(out_dir, f"collision_{bma_base}.cms")
                 self._ui(lambda: self._set_status("status_convert_cms"))
                 code, log = self._run_pipeline(
                     [os.path.join(GUI_DIR, "glb_to_cms.py"),
-                     glb, "--output", cms_out, "--game-scale", str(gs_mesh)])
+                     glb, "--output", cms_out, "--game-scale", str(cms_gs)])
                 self._ui(lambda log=log: self._log(log))
                 if code != 0:
                     self._ui(lambda log=log, code=code: self._fail(
@@ -544,7 +753,7 @@ class ConvertApp:
             self._busy = False
 
     def _run_pipeline(self, cmd) -> tuple:
-        """运行 gui/ 内 pipeline 脚本，返回 (exit_code, 输出文本)。"""
+        """运行 lib/ 内 pipeline 脚本，返回 (exit_code, 输出文本)。"""
         try:
             result = subprocess.run(
                 [sys.executable] + cmd,

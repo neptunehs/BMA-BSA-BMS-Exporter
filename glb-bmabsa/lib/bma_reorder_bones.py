@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """
-BMA 骨架骨序重排（读回 BMA → 原版骨序）。
+Reorder a read-back BMA's skeleton to match an original BMA's bone order.
 
-GLB 加面闭环（bma_to_glb → Blender 细分 → glb_to_bma）之后，读回 BMA 的
-骨骼顺序随 Blender 重新导出的 joints 顺序而定，与原版 BMA 的骨序不同。
-游戏运行时按骨骼索引组合 bind 与动画数据，因此骨序不同会动画扭曲。本工具
-重写骨架 section（骨骼顺序 + 父索引）与各 group 的 bone_remap[16] 值
-（全局骨骼索引），使其匹配原版 BMA 的骨序。顶点 palette slot 索引
-（0-15/group）不动 —— 只改 remap 表的值。
+After the GLB refine loop (bma_to_glb -> Blender subdivide -> glb_to_bma), the
+read-back BMA's bone order is whatever Blender re-exported (joints reordered).
+The engine composes palette[i] = bind[i] x world_anim[i] BY INDEX, so pairing
+the refined BMA with the ORIGINAL BSA distorts animation. This tool rewrites
+the skeleton section (bone order + parent indices) and each group's
+bone_remap[16] values (global bone indices) to match the original BMA.
+Vertex palette slot indices (0-15 per group) are untouched — only the remap
+table values change.
 
-用法：
-    python bma_reorder_bones.py <reordered_in.bma> <original.bma> <output.bma>
-    python bma_reorder_bones.py <input.bma> --reorder-to <original.bma> --output <output.bma>
+Usage:
+ python bma_reorder_bones.py <reordered_in.bma> <original.bma> <output.bma>
+ python bma_reorder_bones.py <input.bma> --reorder-to <original.bma> --output <output.bma>
 
-骨骼名归一化是**索引感知**的（2026-08-09，批量 refine 失败修复）：bone01<->dummy01
-只在 dummy 槽（索引 0-2）互认。骨架里还可能存在真业务骨 `bone01`（如 1amelie3.bma
-[168]、archdemon.bma [19]）；这些骨保留原名，绝不与 dummy 槽的 dummy01 重名。
-见下方 _norm()/_norm_at()/_norm_keys() 与 pipeline.md 留痕。
+Bone-name normalization is INDEX-AWARE (2026-08-09, fix for batch refine
+failures): bone01<->dummy01 are treated as the same bone ONLY in the dummy
+slots (indices 0-2). A skeleton may also contain a real BUSINESS bone
+named "bone01" (e.g. 1amelie3.bma [168], archdemon.bma [19]); those keep
+their own name so they never collide with the dummy-slot "dummy01". See
+_norm/_norm_at/_norm_keys below and the 留痕.
 """
 
 from __future__ import annotations
@@ -40,18 +44,18 @@ LABEL_MESH_FRAGMENTS = 0x02238ECB
 
 # ── Bone-name normalization for skeleton matching ────────────────────
 # Dummy bones always occupy skeleton indices 0-2 (scene root / rootdummy /
-# bone01-or-dummy01).  The read-back pipeline (glb_to_bma.add_dummy_bones)
+# bone01-or-dummy01). The read-back pipeline (glb_to_bma.add_dummy_bones)
 # names the THIRD dummy "bone01", while original game BMAs name it
-# "dummy01".  To match them we normalize bone01->dummy01, but ONLY in the
+# "dummy01". To match them we normalize bone01->dummy01, but ONLY in the
 # dummy slots (index < _DUMMY_SLOT_COUNT): a skeleton may ALSO contain a
 # real BUSINESS bone named "bone01" (1amelie3.bma [168] bind_t=[-0.1287,
-# -0.9066, 0.3426], archdemon.bma [19], chosha.bma [3], shiva.bma [3], ...).
+# -0.9066, 0.3426], archdemon.bma [19], chosha.bma [3], shiva.bma [3],...).
 # Collapsing those too would make them collide with the dummy-slot
 # "dummy01" in the name->index map and hard-error with "Duplicate normalized
-# name in original" (bug fixed 2026-08-09, see pipeline.md 留痕
-# "bma_reorder_bones bone01 归一化重名").  algae_brown_single.bma is the
+# name in original" (bug fixed 2026-08-09 留痕
+# "bma_reorder_bones bone01 归一化重名"). algae_brown_single.bma is the
 # edge case where the business bone01 sits inside the dummy-slot range
-# (dummy01@1 + business bone01@2) — _norm_keys() keeps it distinct via the
+# (dummy01@1 + business bone01@2) — _norm_keys keeps it distinct via the
 # conflict fallback below.
 _DUMMY_SLOT_COUNT = 3
 
@@ -59,19 +63,19 @@ _DUMMY_SLOT_COUNT = 3
 def _norm(name: str) -> str:
     """Normalize bone name for matching (case + strip only).
 
-    Deliberately does NOT map bone01->dummy01 — that mapping is only valid
-    for dummy-slot bones (index < _DUMMY_SLOT_COUNT), see _norm_at().
-    """
+ Deliberately does NOT map bone01->dummy01 — that mapping is only valid
+ for dummy-slot bones (index < _DUMMY_SLOT_COUNT), see _norm_at.
+ """
     n = name.strip().lower()
     return n
 
 
 def _norm_at(name: str, idx: int) -> str:
     """Index-aware normalization: in the dummy slots (0-2), treat "bone01"
-    and "dummy01" as the same bone (read-back vs original naming); business
-    bones (idx >= _DUMMY_SLOT_COUNT) keep "bone01" as-is so a real business
-    bone01 never collapses into the dummy-slot "dummy01" namespace.
-    """
+ and "dummy01" as the same bone (read-back vs original naming); business
+ bones (idx >= _DUMMY_SLOT_COUNT) keep "bone01" as-is so a real business
+ bone01 never collapses into the dummy-slot "dummy01" namespace.
+ """
     n = _norm(name)
     if idx < _DUMMY_SLOT_COUNT and n == "bone01":
         n = "dummy01"
@@ -81,13 +85,13 @@ def _norm_at(name: str, idx: int) -> str:
 def _norm_keys(skel) -> list:
     """Per-index normalized names, with dummy-slot conflict resolution.
 
-    Returns a list parallel to ``skel`` where entry i = _norm_at(name_i, i),
-    EXCEPT when a dummy-slot "bone01" (idx < _DUMMY_SLOT_COUNT) would
-    collapse onto a real "dummy01" key that is already present: the dummy
-    slot is already taken by "dummy01", so that "bone01" is a genuine
-    business bone (algae_brown_single.bma: dummy01@1 + bone01@2) and keeps
-    its own raw name instead of collapsing.
-    """
+ Returns a list parallel to ``skel`` where entry i = _norm_at(name_i, i),
+ EXCEPT when a dummy-slot "bone01" (idx < _DUMMY_SLOT_COUNT) would
+ collapse onto a real "dummy01" key that is already present: the dummy
+ slot is already taken by "dummy01", so that "bone01" is a genuine
+ business bone (algae_brown_single.bma: dummy01@1 + bone01@2) and keeps
+ its own raw name instead of collapsing.
+ """
     keys = []
     used = set()
     for i, b in enumerate(skel):
@@ -111,9 +115,9 @@ def _find_label(data: bytes, label: int, start: int = 0) -> int:
 def build_permutation(src_skel, tgt_skel) -> list:
     """Return perm[src_idx] = tgt_idx, matching bones by normalized name.
 
-    Hard-errors on any unmatched bone, duplicate normalized name, or bone
-    count mismatch (no silent fallback — the same contract as glb_to_bsa).
-    """
+ Hard-errors on any unmatched bone, duplicate normalized name, or bone
+ count mismatch (no silent fallback — the same contract as glb_to_bsa).
+ """
     if len(src_skel) != len(tgt_skel):
         raise SystemExit(
             f"[error] Bone count mismatch: source {len(src_skel)} vs "
@@ -143,26 +147,27 @@ def build_permutation(src_skel, tgt_skel) -> list:
 def bone_order_matches(bma_path: str, orig_bma_path: str) -> bool:
     """True when bma_path's normalized bone-name sequence == the original's.
 
-    Decision criterion for --reorder-to (spec: 判断标准 = 归一化骨名序列
-    是否一致, NOT byte/index comparison — group bone_remap values do not
-    need to equal the original, reordering only guarantees the slot→global
-    bone semantics are preserved).
-    """
+ Decision criterion for --reorder-to (spec: 判断标准 = 归一化骨名序列
+ 是否一致, NOT byte/index comparison — group bone_remap values do not
+ need to equal the original, reordering only guarantees the slot→global
+ bone semantics are preserved).
+ """
     src = read_bms(bma_path)
     tgt = read_bms(orig_bma_path)
     if len(src["skeleton"]) != len(tgt["skeleton"]):
         return False
-    # 与 build_permutation()/verify_reorder() 使用同一 _norm_keys() 序列
-    # （含 dummy 槽冲突回退），保证"归一化骨名序列"的定义单一来源——避免
-    # "是否需要重排"（本函数）与"能否重排"（build_permutation）潜在分歧。
+    # Use the same _norm_keys sequence as build_permutation/verify_reorder
+    # (with dummy-slot conflict fallback) so the "normalized bone-name
+    # sequence" definition is single-source — no latent divergence between
+    # "should reorder?" (this check) and "can reorder?" (build_permutation).
     return _norm_keys(src["skeleton"]) == _norm_keys(tgt["skeleton"])
 
 
 def reorder_bma(src_path: str, tgt_path: str, out_path: str) -> dict:
     """Reorder src BMA's skeleton to tgt BMA's bone order; write out_path.
 
-    Returns a dict with verification numbers (name/bind/parent/remap).
-    """
+ Returns a dict with verification numbers (name/bind/parent/remap).
+ """
     src = read_bms(src_path)
     tgt = read_bms(tgt_path)
     perm = build_permutation(src["skeleton"], tgt["skeleton"])
@@ -206,7 +211,7 @@ def reorder_bma(src_path: str, tgt_path: str, out_path: str) -> dict:
 
     # ── Remap group bone_remap[16] values in place (on the NEW binary) ─
     # Group entry (BMA v6): vfmt(4) mat_id(4) idx_off(4) idx_sz(4)
-    #   bones_per_vert(4) bone_remap[16] = 36B; v7+ inserts vert_off(4).
+    # bones_per_vert(4) bone_remap[16] = 36B; v7+ inserts vert_off(4).
     version = struct.unpack_from("<I", new_bytes, 0)[0]
     has_vert_off = (version & 0xFF) >= 7
     frag_start = _find_label(new_bytes, LABEL_MESH_FRAGMENTS, skel_start)
@@ -235,10 +240,10 @@ def reorder_bma(src_path: str, tgt_path: str, out_path: str) -> dict:
 def verify_reorder(src_mesh, out_path: str, tgt_path: str) -> dict:
     """Verify the reordered BMA matches the original bone order/names.
 
-    src_mesh is the PRE-reorder read_bms result (passed in, not re-read from
-    disk — in in-place mode (src_path == out_path) re-reading would compare
-    the output against itself and make the remap semantic check vacuous).
-    """
+ src_mesh is the PRE-reorder read_bms result (passed in, not re-read from
+ disk — in in-place mode (src_path == out_path) re-reading would compare
+ the output against itself and make the remap semantic check vacuous).
+ """
     out = read_bms(out_path)
     tgt = read_bms(tgt_path)
 
@@ -273,9 +278,9 @@ def verify_reorder(src_mesh, out_path: str, tgt_path: str) -> dict:
             parent_mismatch += 1
 
     # 4. Group remap semantic preservation: remap values' bone NAMES must
-    #    match between source (pre-reorder) and output (post-reorder).
-    #    (Group partition itself is recomputed by the refine loop's
-    #    _greedy_grouping, so only the slot->bone semantics must hold.)
+    # match between source (pre-reorder) and output (post-reorder).
+    # (Group partition itself is recomputed by the refine loop's
+    # _greedy_grouping, so only the slot->bone semantics must hold.)
     src = src_mesh
     src_keys = _norm_keys(src["skeleton"])
     remap_semantic_mismatch = 0
