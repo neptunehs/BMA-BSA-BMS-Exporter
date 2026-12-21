@@ -4,11 +4,11 @@ i18n — 三语（中文 / English / Русский）字符串表 + 运行时�
 
 纯标准库（locale），无外部依赖。供 gui_bms_edit.py / gui_bms_convert.py 使用：
 
-    from i18n import L, lang, LANGUAGES, LANGUAGE_NAMES
+ from i18n import L, lang, LANGUAGES, LANGUAGE_NAMES
 
-    label = ttk.Label(main, text=L("lbl_bma_fbx"))
-    ...
-    lang.set("en")            # 运行时切换（触发已注册的回调刷新界面文本）
+ label = ttk.Label(main, text=L("lbl_bma_fbx"))
+...
+ lang.set("en") # 运行时切换（触发已注册的回调刷新界面文本）
 
 默认语言跟随系统 locale：zh → 中文；ru → 俄文；其他 → 英文。
 locale 按 "_" 前段匹配（zh_CN.UTF-8 / ru_RU.cp1251 等带编码后缀的情况）。
@@ -296,8 +296,25 @@ STRINGS: dict = {
 }
 
 
+STRINGS["zh"].update({
+    "lbl_vfmt": "顶点格式:",
+    "hint_vfmt": "1 = 16 B（带压缩法线），5 = 24 B",
+    "chk_flip_v": "翻转 UV 的 V 方向（通常保持勾选）",
+})
+STRINGS["en"].update({
+    "lbl_vfmt": "Vertex format:",
+    "hint_vfmt": "1 = 16 B (packed normal), 5 = 24 B",
+    "chk_flip_v": "Flip the UV V direction (normally on)",
+})
+STRINGS["ru"].update({
+    "lbl_vfmt": "Формат вершин:",
+    "hint_vfmt": "1 = 16 Б (упакованная нормаль), 5 = 24 Б",
+    "chk_flip_v": "Инвертировать V в UV (обычно включено)",
+})
+
+
 class Lang:
-    """持有当前语言，提供 t() 取词与 set() 切换（通知回调）。"""
+    """持有当前语言，提供 t 取词与 set 切换（通知回调）。"""
 
     def __init__(self) -> None:
         self._lang = detect_language()
@@ -347,10 +364,10 @@ def L(key: str, **kwargs) -> str:
 def apply_font(root, lang_code: str | None = None) -> None:
     """俄语字体兜底：指定含西里尔字母的字体族。
 
-    tkinter 默认字体对西里尔字母支持一般，切换/启动为俄语时显式指定
-    Segoe UI（Windows 自带、含 Cyrillic）。其余语言保持系统默认。
-    仅影响后续创建的控件（option_add），启动前调用一次即可。
-    """
+ tkinter 默认字体对西里尔字母支持一般，切换/启动为俄语时显式指定
+ Segoe UI（Windows 自带、含 Cyrillic）。其余语言保持系统默认。
+ 仅影响后续创建的控件（option_add），启动前调用一次即可。
+ """
     code = lang_code or lang.current
     try:
         if code == "ru":

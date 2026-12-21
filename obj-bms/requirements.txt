@@ -1,0 +1,8 @@
+# OBJ -> BMS -- runtime dependencies
+#
+# Install:  python -m pip install -r requirements.txt
+#
+# The converter and material editor are pure standard library: struct, json,
+# math, os, sys, argparse, tkinter.  Nothing else is required.
+
+# (no third-party packages)

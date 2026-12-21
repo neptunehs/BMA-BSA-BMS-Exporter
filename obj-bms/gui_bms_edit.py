@@ -6,10 +6,10 @@ BMS 材质参数编辑 GUI（对应 GUI 2，BMS 版）。
 保存时重写整个材质段（含 shader 切换），原文件不动。
 
 材质块格式（BMS v6+）：
-  - 有 spec：k_specularenvspecmask，11 条固定条目（v21=10）
-  - 无 spec：k_diffuse / diffuse，6 条固定条目（v21=5）
-  - shader blob（57B）：只编辑 DWORD 9-12（big-endian f32），其余只读 hex
-  - v7/v8（version ≥ 0x00040007）：shader params 后带 u32 v21 = 参数条数
+ - 有 spec：k_specularenvspecmask，11 条固定条目（v21=10）
+ - 无 spec：k_diffuse / diffuse，6 条固定条目（v21=5）
+ - shader blob（57B）：只编辑 DWORD 9-12（big-endian f32），其余只读 hex
+ - v7/v8（version ≥ 0x00040007）：shader params 后带 u32 v21 = 参数条数
 
 支持范围：v6+ 的三族 shader（k_diffuse / diffuse / k_specularenvspecmask）。
 v5 旧格式、模板格式（2nd name 非空）、未知 shader → 明确报"不支持的 BMS"。
@@ -23,8 +23,18 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-# 允许从 obj-bms/ 目录直接运行
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# ---- lib/ bootstrap (gui toolset layout convention) ------------------
+# Self-contained by construction: every support module ships inside lib/
+# next to this file. A missing lib/ is a broken release, so it fails loudly
+# instead of silently importing a same-named module from somewhere else.
+TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+LIB_DIR = os.path.join(TOOL_DIR, "lib")
+if os.path.isdir(LIB_DIR):
+    sys.path.insert(0, LIB_DIR)
+else:
+    raise SystemExit(
+        "lib/ must sit next to %s (self-contained release layout)"
+        % os.path.basename(os.path.abspath(__file__)))
 
 from bms_material_edit import (
     SHADER_DIFFUSE,
@@ -84,7 +94,7 @@ class Float4Row:
 
     def set(self, values):
         for var, v in zip(self.vars, values):
-            var.set(f"{float(v):.6g}")
+            var.set(f"{float(v):.9g}")
 
     def get(self) -> tuple:
         return tuple(float(var.get()) for var in self.vars)
@@ -182,7 +192,7 @@ class BmsEditApp:
         self._build_common_rows(self.spec_frame, 3)      # rows 3-5
         self._build_common_rows(self.diff_frame, 1)      # rows 1-3
 
-        # 有 spec 专属 float4 行（spec_frame 行号从 6 起）
+        # 有 spec 专属 float4 行
         self.spec_float_rows = {}
         self._build_float4_row(self.spec_frame, self.spec_float_rows, "cLuminosity", 6)
         self._build_float4_row(self.spec_frame, self.spec_float_rows, "cDiffuse", 7)
@@ -333,7 +343,7 @@ class BmsEditApp:
         self.tex_diffuse_var.set(b.get_tex("texDiffuse"))
         self.tex_specular_var.set(b.get_tex("texSpecular"))
         self.tex_env_var.set(b.get_tex("texEnv"))
-        self.shadow_var.set(f"{b.get_float('fShadowTransp', 1.0):.6g}")
+        self.shadow_var.set(f"{b.get_float('fShadowTransp', 1.0):.9g}")
 
         # 填充当前 shader 族的行（从文件读值）
         fr = self._float_rows()
@@ -358,7 +368,7 @@ class BmsEditApp:
 
         fl = get_shader_dword_floats(b.shader_params)
         for var, v in zip(self.shader_d9, fl):
-            var.set(f"{v:.6g}")
+            var.set(f"{v:.9g}")
         self.shader_dwords_var.set(" ".join(shader_dwords(b.shader_params)))
 
     def _save(self):

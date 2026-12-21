@@ -5,9 +5,12 @@ OBJ → BMS 转换 GUI（对应 GUI 1，BMS 版）。
 选一个 OBJ 文件 → 录入 diffuse 贴图名（texDiffuse，OBJ 不内嵌贴图数据，
 必须手动录入 DDS 名）→ 选输出文件夹 → 生成 BMS。
 
-转换用 subprocess 调 obj-bms/ 内的 bms_writer.py（独立进程），
+转换用 subprocess 调 lib/ 内的 bms_writer.py（独立进程），
 捕获 stdout/stderr 显示错误。输出重名直接覆盖不提示。
 转换在后台线程执行，完成后回主线程更新状态。
+
+顶点格式可选 1（16 B，带压缩法线）或 5（24 B）；UV 的 V 方向另有调试开关
+（正常不需要勾选）。
 
 界面三语（中文 / English / Русский）：顶部语言下拉框切换即时生效；
 日志区历史文本不重译，只影响切换后的新输出。
@@ -21,12 +24,22 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-# 允许从 obj-bms/ 目录直接运行
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# ---- lib/ bootstrap (gui toolset layout convention) ------------------
+# Self-contained by construction: every support module ships inside lib/
+# next to this file. A missing lib/ is a broken release, so it fails loudly
+# instead of silently importing a same-named module from somewhere else.
+TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+LIB_DIR = os.path.join(TOOL_DIR, "lib")
+if os.path.isdir(LIB_DIR):
+    sys.path.insert(0, LIB_DIR)
+else:
+    raise SystemExit(
+        "lib/ must sit next to %s (self-contained release layout)"
+        % os.path.basename(os.path.abspath(__file__)))
 
 from i18n import L, LANGUAGE_NAMES, LANGUAGES, apply_font, lang
 
-GUI_DIR = os.path.dirname(os.path.abspath(__file__))
+GUI_DIR = LIB_DIR
 
 # 版本下拉（十六进制字符串 → 数值）
 _VERSION_CHOICES = [
@@ -41,7 +54,7 @@ _DEFAULT_VERSION_IDX = 3  # v8 (0x40008)
 class BmsConvertApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        root.geometry("720x560")
+        root.geometry("720x640")
         apply_font(root)
 
         self.obj_file = tk.StringVar()
@@ -50,6 +63,8 @@ class BmsConvertApp:
         self.out_dir = tk.StringVar()
         self.game_scale = tk.StringVar(value="75")
         self.version = tk.StringVar(value=_VERSION_CHOICES[_DEFAULT_VERSION_IDX][1])
+        self.vfmt = tk.StringVar(value="1")
+        self.flip_v = tk.BooleanVar(value=True)
         self._busy = False
 
         self._status_key = "status_ready"
@@ -136,6 +151,27 @@ class BmsConvertApp:
         self.hint_version = ttk.Label(main, text=L("hint_version"), foreground="gray")
         self.hint_version.grid(row=row, column=2, sticky="w", padx=2)
 
+        # 顶点格式（1 = 16 B，5 = 24 B）
+        row += 1
+        self.lbl_vfmt = ttk.Label(main, text=L("lbl_vfmt"))
+        self.lbl_vfmt.grid(row=row, column=0, sticky="w", padx=4, pady=2)
+        self.vfmt_combo = ttk.Combobox(
+            main, state="readonly", width=14,
+            values=["1 (16 B)", "5 (24 B)"])
+        self.vfmt_combo.current(0)
+        self.vfmt_combo.grid(row=row, column=1, sticky="w", padx=2)
+        self.vfmt_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self.vfmt.set(self.vfmt_combo.get().split()[0]))
+        self.hint_vfmt = ttk.Label(main, text=L("hint_vfmt"), foreground="gray")
+        self.hint_vfmt.grid(row=row, column=2, sticky="w", padx=2)
+
+        # UV V 翻转（调试用）
+        row += 1
+        self.chk_flip_v = ttk.Checkbutton(
+            main, text=L("chk_flip_v"), variable=self.flip_v)
+        self.chk_flip_v.grid(row=row, column=1, sticky="w", padx=2)
+
         # 转换按钮 + 状态
         row += 1
         btn_row = ttk.Frame(main)
@@ -170,6 +206,9 @@ class BmsConvertApp:
         self.hint_game_scale.configure(text=L("hint_game_scale"))
         self.lbl_version.configure(text=L("lbl_version"))
         self.hint_version.configure(text=L("hint_version"))
+        self.lbl_vfmt.configure(text=L("lbl_vfmt"))
+        self.hint_vfmt.configure(text=L("hint_vfmt"))
+        self.chk_flip_v.configure(text=L("chk_flip_v"))
         self.convert_btn.configure(text=L("btn_convert"))
         self.lbl_log.configure(text=L("lbl_log"))
         # 状态文本按当前语言重渲染（仅当前状态，历史日志不重译）
@@ -238,6 +277,8 @@ class BmsConvertApp:
             return
 
         version = self.version.get().strip() or "0x40008"
+        vfmt = self.vfmt.get().strip() or "1"
+        flip_v = bool(self.flip_v.get())
 
         self._busy = True
         self.convert_btn.configure(state="disabled")
@@ -246,20 +287,23 @@ class BmsConvertApp:
         self._log(L("log_outdir", out_dir=out_dir, gs=gs))
 
         threading.Thread(target=self._worker,
-                         args=(obj, name, tex, out_dir, gs, version),
+                         args=(obj, name, tex, out_dir, gs, version, vfmt, flip_v),
                          daemon=True).start()
 
-    def _worker(self, obj, name, tex, out_dir, gs, version):
+    def _worker(self, obj, name, tex, out_dir, gs, version, vfmt="1",
+                flip_v=False):
         """后台线程：转换 BMS，回主线程更新状态。"""
         try:
             out_path = os.path.join(out_dir, _ensure_ext(name, ".bms"))
             self._ui(lambda: self._set_status("status_convert_bms"))
-            code, log = self._run_pipeline(
-                [os.path.join(GUI_DIR, "bms_writer.py"),
-                 obj, out_path,
-                 "--tex", tex,
-                 "--version", version,
-                 "--game-scale", str(gs)])
+            cmd = [os.path.join(GUI_DIR, "bms_writer.py"),
+                   obj, out_path,
+                   "--tex", tex,
+                   "--version", version,
+                   "--vfmt", vfmt,
+                   "--game-scale", str(gs)]
+            cmd.append("--flip-v" if flip_v else "--no-flip-v")
+            code, log = self._run_pipeline(cmd)
             self._ui(lambda log=log: self._log(log))
             if code != 0:
                 self._ui(lambda log=log, code=code: self._fail(
@@ -275,7 +319,7 @@ class BmsConvertApp:
             self._busy = False
 
     def _run_pipeline(self, cmd) -> tuple:
-        """运行 obj-bms/ 内 pipeline 脚本，返回 (exit_code, 输出文本)。"""
+        """运行 lib/ 内 pipeline 脚本，返回 (exit_code, 输出文本)。"""
         try:
             result = subprocess.run(
                 [sys.executable] + cmd,
