@@ -1,0 +1,26 @@
+# Shared dependency file for all four GUI tool-sets under gui/:
+#   fbx-bmabsa, obj-bms, glb-bmabsa, bmabsa-glb
+# (single file next to the top-level README, shared the same way the README is).
+#
+# numpy is required by the pure-Python FBX/GLB reader package
+# (fbx_reader/{mathutils_lite,fbx_interpreter}.py) used by fbx-bmabsa and
+# glb-bmabsa. obj-bms and bmabsa-glb are pure stdlib and need no third-party
+# packages.
+numpy
+#
+# ---------------------------------------------------------------------------
+# NOT needed by the four gui/ tools above — listed for the dbr assembler that
+# ships with the delivery trees:
+#
+#   out/grimdawn/gui_dbr_assembler.py
+#   out/titanquest/gui_dbr_assembler.py
+#
+# It imports the same numpy, plus `tkinter` for its UI.  tkinter ships WITH
+# CPython on Windows and macOS, so there is nothing to pip-install — on Debian
+# and other slim distros it is a separate OS package:
+#
+#   apt install python3-tk        # Debian / Ubuntu
+#
+# So this line is documentation, not an installable requirement.  The assembler's
+# A-pose preview and material editor also need no third-party package beyond
+# numpy.
