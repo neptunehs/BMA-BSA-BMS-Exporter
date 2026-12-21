@@ -1,0 +1,2 @@
+# No third-party dependencies: tkinter + Python stdlib only.
+# bms_reader.py / cms_writer.py / cms_reader.py are stdlib-only copies from scripts/.
